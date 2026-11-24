@@ -1,0 +1,66 @@
+#include "current.h"
+#include "adc.h"
+#include "stm32f407xx.h"
+#include "stm32f4xx_hal_adc_ex.h"
+#include <stddef.h>
+#include "foc.h"
+
+#define CURRENT_ADC_CHANNEL_COUNT 2U        // 两个ADC通道
+
+static volatile uint16_t current_adc_raw[CURRENT_ADC_CHANNEL_COUNT];
+static uint8_t current_initialized;
+
+// 将ADC读数转化成电压值
+static float Current_RawToVoltage(uint16_t raw)
+{
+    return ((float)raw * CURRENT_ADC_REF_VOLTAGE) / CURRENT_ADC_MAX_VALUE;
+}
+
+// 减去初始偏置量
+static float Current_VoltageToAmps(float voltage, float zero_adc)
+{
+    const float zero_voltage =
+        (zero_adc * CURRENT_ADC_REF_VOLTAGE) / CURRENT_ADC_MAX_VALUE;
+
+    return (voltage - zero_voltage) / (SAMPLING_R * CURRENT_MUL);
+}
+
+// 初始化函数
+HAL_StatusTypeDef Current_Init(void)
+{
+    // 防止重复初始化
+    if (current_initialized){
+        return HAL_OK;
+    }
+    if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)current_adc_raw,
+                          CURRENT_ADC_CHANNEL_COUNT) != HAL_OK){
+        return HAL_ERROR;
+    }
+    HAL_ADCEx_InjectedStart_IT(&hadc1);
+    current_initialized = 1U;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Current_Read(Current_Data_t *data)
+{
+    if ((data == NULL) || (current_initialized == 0U)){
+        return HAL_ERROR;
+    }
+    data->so1_raw = current_adc_raw[0];
+    data->so2_raw = current_adc_raw[1];
+    data->so1_voltage = Current_RawToVoltage(data->so1_raw);
+    data->so2_voltage = Current_RawToVoltage(data->so2_raw);
+    data->current_a = Current_VoltageToAmps(data->so1_voltage,
+                                            CURRENT_SO1_ZERO_ADC);
+    data->current_b = Current_VoltageToAmps(data->so2_voltage,
+                                            CURRENT_SO2_ZERO_ADC);
+    data->current_c = (0.0f - data->current_a - data->current_b);
+    return HAL_OK;
+}
+
+void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc){
+    if (hadc1.Instance == ADC1) {
+        FOC_Run(0.8);
+    }
+}
+
