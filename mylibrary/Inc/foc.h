@@ -4,6 +4,8 @@
 #include "stm32f4xx_hal.h"
 #include <stdint.h>
 
+extern volatile float loop_angle;
+
 typedef struct
 {
     uint8_t sector;
@@ -18,7 +20,7 @@ typedef struct
 
 void FOC_Clarke(float f_a, float f_b, float f_c, float *f_alpha, float *f_beta);
 void FOC_Park(float f_alpha, float f_beta, float theta, float *f_q, float *f_d);
-void FOC_RePark(float f_q, float f_d, float theta, float *f_alpha, float *f_beta);
+void FOC_RePark(float f_d, float f_q, float theta, float *f_alpha, float *f_beta);
 uint8_t FOC_Get_Sector(float Ualpha, float Ubeta);
 void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts,
                   FOC_Duty_Data_t *data);

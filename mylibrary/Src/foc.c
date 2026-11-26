@@ -9,8 +9,9 @@
 #include "usart.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
-
+#include "tft.h"
 
 
 #define SQRT3       1.7320508f
@@ -34,18 +35,20 @@ void FOC_Clarke(float f_a, float f_b, float f_c, float *f_alpha, float *f_beta){
 *   @brief 对输入变量进行帕克变换
 *
 */
-void FOC_Park(float f_alpha, float f_beta, float theta,float *f_q, float *f_d){
-    *f_q = f_alpha*cosf(theta) + f_beta*sinf(theta);
-    *f_d = -f_alpha*sinf(theta) + f_beta*cosf(theta);
+void FOC_Park(float f_alpha, float f_beta, float theta, float *f_q, float *f_d){
+    float s = sinf(theta), c = cosf(theta);
+    *f_d =  f_alpha*c + f_beta*s;
+    *f_q = -f_alpha*s + f_beta*c;
 }
 
 /**
 *   @brief 对输入变量进行反帕克变换
 *
 */
-void FOC_RePark(float f_q, float f_d, float theta,float *f_alpha, float *f_beta){
-    *f_alpha = f_q*cosf(theta) - f_d*sinf(theta);
-    *f_beta = f_q*sinf(theta) + f_d*cosf(theta);
+void FOC_RePark(float f_d, float f_q, float theta, float *f_alpha, float *f_beta){
+    float s = sinf(theta), c = cosf(theta);
+    *f_alpha = f_d*c - f_q*s;
+    *f_beta = f_d*s + f_q*c;
 }
 
 /**
@@ -206,9 +209,9 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 #define FOC_ALIGN_CURRENT_A        0.80f
 #define FOC_ALIGN_TIME_MS          2000U
 #define FOC_IQ_LIMIT_A             0.50f
-#define FOC_CURRENT_KP             0.30f
-#define FOC_CURRENT_KI             0.02f
-#define FOC_INTEGRAL_LIMIT_A       100.0f
+#define FOC_CURRENT_KP             0.50f
+#define FOC_CURRENT_KI             0.005f
+#define FOC_INTEGRAL_LIMIT_A       1000.0f
 #define FOC_VOLTAGE_LIMIT_V        1.50f
 #define FOC_USE_VOLTAGE_TEST       1
 #define FOC_TEST_UQ_V              0.80f
@@ -227,13 +230,26 @@ static float FOC_WrapAngle(float angle)
     return angle;
 }
 
-static void FOC_PidReset(PID_Control_t *pid)
+static void FOC_PidQReset(PID_Control_t *pid)
 {
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = FOC_CURRENT_KP;
-    pid->pid_ki = FOC_CURRENT_KI;
+    pid->pid_kp = 0.8;
+    pid->pid_ki = 0.01f;
+    pid->pid_kd = 0.0f;
+    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
+    pid->output_max = FOC_VOLTAGE_LIMIT_V;
+    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+}
+
+static void FOC_PidDReset(PID_Control_t *pid)
+{
+    pid->error = 0.0f;
+    pid->last_error = 0.0f;
+    pid->integral = 0.0f;
+    pid->pid_kp = 0.8f;
+    pid->pid_ki = 0.01f;
     pid->pid_kd = 0.0f;
     pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
     pid->output_max = FOC_VOLTAGE_LIMIT_V;
@@ -253,8 +269,7 @@ static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
                 (uint16_t)(duty_c * arr + 0.5f));
 }
 
-static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target,
-                                         float iq_target)
+static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_target)
 {
     Current_Data_t current;
     float i_alpha, i_beta, i_q, i_d;
@@ -263,12 +278,12 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target,
 
     /* 1. 读取三相电流，第三相由基尔霍夫电流定律得到 */
     if (Current_Read(&current) != HAL_OK) {
-        return HAL_ERROR;
+        uart_printf("read current fail\r\n");
     }
-
+    // 测试，记录A相电流
+    Usart_RingWriteFloat(current.current_a);
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
-    FOC_Clarke(current.current_a, current.current_b, current.current_c,
-               &i_alpha, &i_beta);
+    FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
 
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
@@ -277,37 +292,14 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target,
     u_d = PID_Update(&FocPidD, i_d, id_target);
     u_q = PID_Update(&FocPidQ, i_q, iq_target);
     /* 5. 反帕克变换得到 alpha/beta 电压 */
-    FOC_RePark(u_q, u_d, theta, &u_alpha, &u_beta);
-
+    FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
     FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
-
     /* 7. 将占空比写入 TIM1 三路比较寄存器 */
     FOC_ApplyDuty(duty_a, duty_b, duty_c);
     return HAL_OK;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-static void FOC_VoltageStep(float theta, float uq)
-{
-    float u_alpha, u_beta;
-    float duty_a, duty_b, duty_c;
-
-    /* 电压模式测试：q 轴电压固定，d 轴电压为零 */
-    FOC_RePark(uq, 0.0f, theta, &u_alpha, &u_beta);
-    FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
-    FOC_ApplyDuty(duty_a, duty_b, duty_c);
-}
 
 void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
                float *duty_a, float *duty_b, float *duty_c)
@@ -325,12 +317,10 @@ void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
 
 void FOC_Init(float bus_voltage)
 {
-    uint32_t start_tick;
-
     FocElectricalOffset = 0.0f;
     FocReady = 0U;
-    FOC_PidReset(&FocPidD);
-    FOC_PidReset(&FocPidQ);
+    FOC_PidDReset(&FocPidD);
+    FOC_PidQReset(&FocPidQ);
 
     /* 1. 先关闭栅极驱动，避免上电瞬间输出不确定 */
     HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_RESET);
@@ -338,36 +328,38 @@ void FOC_Init(float bus_voltage)
 
     /* 2. 三相占空比设为 50%，使线电压初始为零 */
     FOC_ApplyDuty(0.5f, 0.5f, 0.5f);
-    if ((HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK) ||
-        (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2) != HAL_OK) ||
-        (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3) != HAL_OK) ||
-        (HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1) != HAL_OK) ||
-        (HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2) != HAL_OK) ||
-        (HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3) != HAL_OK)) {
-        return;
-    }
-
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
     /* 3. PWM 稳定后使能 DRV8301 功率级 */
     HAL_Delay(20);
     HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_SET);
     HAL_Delay(50);
 
     /* 4. 固定电角度注入 d 轴电流，把转子拉到已知位置 */
-    float u_alpha, u_beta;
-    float duty_a, duty_b, duty_c;
-    FOC_RePark(0.0f, 0.8f, 0.0f, &u_alpha, &u_beta);
-    FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
-    FOC_ApplyDuty(duty_a, duty_b, duty_c);
-    HAL_Delay(2000);
-
+    for (uint8_t i = 0; i<100; i++) {
+        float u_alpha, u_beta;
+        float duty_a, duty_b, duty_c;
+        FOC_RePark(0.8f, 0.0f, 0.0f, &u_alpha, &u_beta);
+        FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
+        FOC_ApplyDuty(duty_a, duty_b, duty_c);
+        HAL_Delay(20);
+    }
+    
     /* 5. 读取对齐后的电角度，计算后续运行使用的角度偏置 */
     AS5600_ReadElectricalRadAngle(&FocElectricalOffset);
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
+    // 对齐老是不一样，直接给0.85,多次测量合适的结果
+    FocElectricalOffset = 0.85f;
+    TFT_ShowFloatNum(10, 10, FocElectricalOffset, 2, 3, BLACK, WHITE, 16);
     FocReady = 1U;
 }
 
 // 放在主循环里面1ms读取一次角度
-float loop_angle = 0.0f;
+volatile float loop_angle = 0.0f;
 void Loop_AngleRead(void){
     AS5600_ReadElectricalRadAngle(&loop_angle);
     loop_angle = FOC_WrapAngle(loop_angle-FocElectricalOffset);
@@ -375,37 +367,10 @@ void Loop_AngleRead(void){
 
 void FOC_Run(float iq_target)
 {
-    static uint32_t last_tick = 0U;
-    uint32_t now;
-    float dt;
-    const float open_loop_hz = 10.0f;
-    const float open_loop_uq = 0.80f;
-
     if (FocReady == 0U) {
         return;
     }
-    (void)iq_target;
-
-    now = HAL_GetTick();
-    if (last_tick == 0U) {
-        last_tick = now;
-        return;
-    }
-    dt = (float)(now - last_tick) * 0.001f;
-    last_tick = now;
-    // if (dt > 0.05f) {
-    //     dt = 0.05f;
-    // }
-
-    /* 1. 按固定电频率生成开环电角度 */
-    // theta += FOC_TWO_PI * open_loop_hz * dt;
-    // if (theta > FOC_TWO_PI) {
-    //     theta = theta - FOC_TWO_PI;
-    // }
-    
-    /* 2. q 轴固定电压，d 轴电压为零 */
-    FOC_VoltageStep(loop_angle, open_loop_uq);
-    
+    FOC_CurrentStep(loop_angle, 0.0f, iq_target);
 }
 
 /***************************/

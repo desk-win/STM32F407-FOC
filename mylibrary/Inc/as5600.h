@@ -22,7 +22,7 @@ HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(float *mechanical_rad,
                                                         float *electrical_rad);
 
 void AS5600_GetElectricalRadAngle(float *angle_rad);
-
-
+// 总线死锁恢复
+HAL_StatusTypeDef AS5600_BusRecover(void);
 
 #endif

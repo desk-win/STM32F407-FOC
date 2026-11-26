@@ -1,10 +1,11 @@
 #include "as5600.h"
 #include "stm32f4xx_hal_def.h"
+#include "usart.h"
 #include <math.h>
 #include <stddef.h>
 
 #define AS5600_STATUS_REG       0x0BU
-#define AS5600_I2C_TIMEOUT      100U
+#define AS5600_I2C_TIMEOUT      1000U
 #define AS5600_ANGLE_COUNTS     4096.0f
 #define PI                      3.1415926f
 #define TWO_PI                  (2.0f * PI)
@@ -75,17 +76,23 @@ HAL_StatusTypeDef AS5600_Init(void)
     HAL_StatusTypeDef result;
 
     result=HAL_I2C_IsDeviceReady(&hi2c1,AS5600_I2C_ADDRESS,3,AS5600_I2C_TIMEOUT);
-    if(result!=HAL_OK)return result;
+    if(result!=HAL_OK){
+        uart_printf("fail in 1\r\n");
+    }
 
     result=HAL_I2C_Mem_Read(&hi2c1,AS5600_I2C_ADDRESS,AS5600_STATUS_REG,
                             I2C_MEMADD_SIZE_8BIT,&status,1,AS5600_I2C_TIMEOUT);
-    if(result!=HAL_OK)return result;
+    if(result!=HAL_OK){
+        uart_printf("fail in 2\r\n");
+    }
 
     result=AS5600_ReadRawAngle(&raw_angle);
     if(result==HAL_OK)
     {
         /* 每次初始化都以当前位置重新建立多圈角度基准 */
         AS5600_ResetAngleTracking(raw_angle);
+    }else { 
+        uart_printf("fail in 3\r\n");
     }
     return result;
 }
@@ -190,4 +197,139 @@ HAL_StatusTypeDef AS5600_ReadRadAngle(float *angle_deg){
     }
     return result;
 }
+
+/*******************I2C总线死锁恢复*******************/
+#define AS5600_I2C_TIMEOUT              5U
+#define AS5600_BUS_DELAY_US             10U
+#define AS5600_BUS_RECOVERY_PERIOD_MS   50U
+
+#define AS5600_SCL_GPIO_PORT            GPIOB
+#define AS5600_SCL_PIN                  GPIO_PIN_6
+#define AS5600_SDA_GPIO_PORT            GPIOB
+#define AS5600_SDA_PIN                  GPIO_PIN_7
+
+static uint32_t as5600_last_recovery_tick;
+static uint8_t as5600_recovery_started;
+
+static void AS5600_DelayUs(uint32_t delay_us)
+{
+    uint32_t start;
+    uint32_t cycles;
+    uint32_t cycles_per_us;
+
+    if (delay_us == 0U) return;
+
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+    cycles_per_us = SystemCoreClock / 1000000U;
+    cycles = delay_us * cycles_per_us;
+    start = DWT->CYCCNT;
+
+    while ((uint32_t)(DWT->CYCCNT - start) < cycles)
+    {
+    }
+}
+
+static uint8_t AS5600_RecoveryAllowed(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    if ((as5600_recovery_started == 0U) ||
+        ((uint32_t)(now - as5600_last_recovery_tick) >=
+         AS5600_BUS_RECOVERY_PERIOD_MS))
+    {
+        as5600_recovery_started = 1U;
+        as5600_last_recovery_tick = now;
+        return 1U;
+    }
+
+    return 0U;
+}
+
+static void AS5600_BusGpioInit(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* Set output latch high before changing the pins to open-drain. */
+    HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT,
+                      AS5600_SCL_PIN | AS5600_SDA_PIN,
+                      GPIO_PIN_SET);
+
+    GPIO_InitStruct.Pin = AS5600_SCL_PIN | AS5600_SDA_PIN;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+}
+
+HAL_StatusTypeDef AS5600_BusRecover(void){
+    HAL_StatusTypeDef result;
+    HAL_StatusTypeDef reinit_result;
+    uint8_t i;
+
+    result = HAL_I2C_DeInit(&hi2c1);
+    if (result != HAL_OK) return result;
+
+    AS5600_BusGpioInit();
+    HAL_GPIO_WritePin(AS5600_SDA_GPIO_PORT, AS5600_SDA_PIN, GPIO_PIN_SET);
+    AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+    if (HAL_GPIO_ReadPin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN) != GPIO_PIN_SET)
+    {
+        result = HAL_TIMEOUT;
+    }
+    else
+    {
+        /* Nine clocks let a slave release SDA after an interrupted byte. */
+        for (i = 0U; i < 9U; i++)
+        {
+            HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN, GPIO_PIN_RESET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN, GPIO_PIN_SET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            if (HAL_GPIO_ReadPin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN) != GPIO_PIN_SET)
+            {
+                result = HAL_TIMEOUT;
+                break;
+            }
+        }
+
+        if (result == HAL_OK)
+        {
+            /* STOP: SCL low, SDA low, SCL high, SDA high. */
+            HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN, GPIO_PIN_RESET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            HAL_GPIO_WritePin(AS5600_SDA_GPIO_PORT, AS5600_SDA_PIN, GPIO_PIN_RESET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN, GPIO_PIN_SET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            HAL_GPIO_WritePin(AS5600_SDA_GPIO_PORT, AS5600_SDA_PIN, GPIO_PIN_SET);
+            AS5600_DelayUs(AS5600_BUS_DELAY_US);
+
+            if ((HAL_GPIO_ReadPin(AS5600_SCL_GPIO_PORT,AS5600_SCL_PIN) != GPIO_PIN_SET) ||
+                (HAL_GPIO_ReadPin(AS5600_SDA_GPIO_PORT, AS5600_SDA_PIN) != GPIO_PIN_SET))
+            {
+                result = HAL_ERROR;
+            }
+        }
+    }
+
+    /* Always restore PB6/PB7 to I2C1 alternate-function mode. */
+    HAL_GPIO_WritePin(AS5600_SCL_GPIO_PORT, AS5600_SCL_PIN | AS5600_SDA_PIN, GPIO_PIN_SET);
+
+    reinit_result = HAL_I2C_Init(&hi2c1);
+    if (reinit_result != HAL_OK) return reinit_result;
+
+    return result;
+}
+
+
 

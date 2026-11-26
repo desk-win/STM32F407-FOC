@@ -138,5 +138,62 @@ int uart_printf(const char *format, ...)
   return length;
 }
 
+/* 使用递增索引区分空和满，环形缓冲区可完整容纳 512 个 float。 */
+#define USART_FLOAT_RING_SIZE  512U
+#define USART_FLOAT_RING_MASK  (USART_FLOAT_RING_SIZE - 1U)
+
+static volatile float usart_float_ring[USART_FLOAT_RING_SIZE];
+static volatile uint32_t usart_float_ring_write;
+static volatile uint32_t usart_float_ring_read;
+
+/* 写入一个 float；缓冲区满时返回 0。单生产者、单消费者调用。 */
+uint8_t Usart_RingWriteFloat(float value)
+{
+  uint32_t write = usart_float_ring_write;
+
+  if ((uint32_t)(write - usart_float_ring_read) >= USART_FLOAT_RING_SIZE)
+  {
+    return 0U;
+  }
+
+  usart_float_ring[write & USART_FLOAT_RING_MASK] = value;
+  __DMB();
+  usart_float_ring_write = write + 1U;
+  return 1U;
+}
+
+/* 读取一个 float；没有数据时返回 0。 */
+uint8_t Usart_RingReadFloat(float *value)
+{
+  uint32_t read = usart_float_ring_read;
+
+  if ((value == NULL) || (read == usart_float_ring_write))
+  {
+    return 0U;
+  }
+
+  *value = usart_float_ring[read & USART_FLOAT_RING_MASK];
+  __DMB();
+  usart_float_ring_read = read + 1U;
+  return 1U;
+}
+
+/* 返回当前可读取的 float 数量。 */
+uint16_t Usart_RingCount(void)
+{
+  return (uint16_t)(usart_float_ring_write - usart_float_ring_read);
+}
+
+/* 最多打印 count 个已有数据，每个 float 单独一行。 */
+void Usart_RingPrintFloats(uint16_t count)
+{
+  float value;
+
+  while ((count-- > 0U) && Usart_RingReadFloat(&value))
+  {
+    uart_printf("%f\r\n", value);
+  }
+}
+
 /* USER CODE END 1 */
 

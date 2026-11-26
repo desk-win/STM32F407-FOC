@@ -42,6 +42,10 @@ void MX_USART3_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
 int uart_printf(const char *format, ...) __attribute__((format(printf,1,2)));
+uint8_t Usart_RingWriteFloat(float value);
+uint8_t Usart_RingReadFloat(float *value);
+uint16_t Usart_RingCount(void);
+void Usart_RingPrintFloats(uint16_t count);
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus

@@ -60,7 +60,7 @@ HAL_StatusTypeDef Current_Read(Current_Data_t *data)
 
 void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc){
     if (hadc1.Instance == ADC1) {
-        FOC_Run(0.8);
+        FOC_Run(0.3f);
     }
 }
 

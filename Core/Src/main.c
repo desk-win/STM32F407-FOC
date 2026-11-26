@@ -35,6 +35,8 @@
 #include "drv8301.h"
 #include "current.h"
 #include "foc.h"
+#include "dwt.h"
+#include <stdint.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -55,8 +57,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-Current_Data_t test_current;
-uint32_t current_report_tick;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -108,19 +109,25 @@ int main(void)
   MX_SPI3_Init();
   MX_TIM1_Init();
   MX_USART3_UART_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   if (Current_Init() != HAL_OK) {
-    Error_Handler();
+    uart_printf("current init fail\r\n");
+  }else {
+    uart_printf("current init success\r\n");
+  }
+  if (AS5600_Init() != HAL_OK) {
+    uart_printf("as5600 init fail\r\n");
+  }else {
+    uart_printf("as5600 init success\r\n");
   }
   TFT_Init();
   Encoder_Init();
   DRV_8301_Init();
-  if (AS5600_Init() != HAL_OK) {
-    Error_Handler();
-  }
+  DWT_Init();
   /* 启动 PWM、初始化电流 PI，并自动完成一次电角度对齐 */
   FOC_Init(12.0f);
-
+  uint32_t dwt_t,dwt_last_t;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -130,8 +137,12 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    dwt_last_t = Get_DWTTime();
     Loop_AngleRead();
-    HAL_Delay(1);
+    dwt_t = Get_DWTTime();
+    uart_printf("%ld\r\n",(dwt_t - dwt_last_t));
+    // Usart_RingPrintFloats(100);
+  //  HAL_Delay(1);
   }
   /* USER CODE END 3 */
 }
