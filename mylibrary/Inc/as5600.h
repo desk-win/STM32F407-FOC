@@ -15,8 +15,8 @@ HAL_StatusTypeDef AS5600_ReadAngle(float *angle_deg);
 HAL_StatusTypeDef AS5600_ReadRadAngle(float *angle_deg);
 /* 读取连续机械弧度，可超过 2*pi，也可小于 0 */
 HAL_StatusTypeDef AS5600_ReadContinuousRadAngle(float *angle_rad);
-/* 读取电角度，已按 7 极对数换算并归一化到 [0, 2*pi) */
-HAL_StatusTypeDef AS5600_ReadElectricalRadAngle(float *angle_rad);
+/* 非阻塞请求电角度：立即返回最近结果，并由 I2C 中断刷新 */
+HAL_StatusTypeDef AS5600_ReadElectricalRadAngle(volatile float *angle_rad);
 /* 一次读取同时得到连续机械弧度和电角度 */
 HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(float *mechanical_rad,
                                                         float *electrical_rad);

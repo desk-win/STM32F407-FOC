@@ -127,7 +127,7 @@ int main(void)
   DWT_Init();
   /* 启动 PWM、初始化电流 PI，并自动完成一次电角度对齐 */
   FOC_Init(12.0f);
-  uint32_t dwt_t,dwt_last_t;
+  HAL_TIM_Base_Start_IT(&htim2);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -137,12 +137,8 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    dwt_last_t = Get_DWTTime();
-    Loop_AngleRead();
-    dwt_t = Get_DWTTime();
-    uart_printf("%ld\r\n",(dwt_t - dwt_last_t));
-    // Usart_RingPrintFloats(100);
-  //  HAL_Delay(1);
+    Usart_RingPrintFloats(100);
+    HAL_Delay(1);
   }
   /* USER CODE END 3 */
 }
