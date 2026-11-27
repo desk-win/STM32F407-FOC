@@ -6,6 +6,11 @@
 
 extern volatile float loop_angle;
 
+
+extern volatile uint8_t buffer_full;
+extern volatile uint32_t foc_run_entry_count;
+extern volatile uint32_t foc_run_exec_count;
+
 typedef struct
 {
     uint8_t sector;

@@ -212,7 +212,7 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 #define FOC_CURRENT_KP             0.50f
 #define FOC_CURRENT_KI             0.005f
 #define FOC_INTEGRAL_LIMIT_A       1000.0f
-#define FOC_VOLTAGE_LIMIT_V        1.50f
+#define FOC_VOLTAGE_LIMIT_V        3.0f
 #define FOC_USE_VOLTAGE_TEST       1
 #define FOC_TEST_UQ_V              0.80f
 
@@ -269,6 +269,10 @@ static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
                 (uint16_t)(duty_c * arr + 0.5f));
 }
 
+
+volatile uint8_t buffer_full = 0;
+
+
 static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_target)
 {
     Current_Data_t current;
@@ -280,8 +284,12 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     if (Current_Read(&current) != HAL_OK) {
         uart_printf("read current fail\r\n");
     }
-    // 测试，记录A相电流
-    Usart_RingWriteFloat(current.current_a);
+    // 测试，记录
+    if (buffer_full == 1) {
+        if (Usart_RingWriteFloat(current.current_a) == 0) {
+            buffer_full = 2;
+        }
+    }
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
 
@@ -291,6 +299,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     u_d = PID_Update(&FocPidD, i_d, id_target);
     u_q = PID_Update(&FocPidQ, i_q, iq_target);
+
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
@@ -331,6 +340,7 @@ void FOC_Init(float bus_voltage)
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);

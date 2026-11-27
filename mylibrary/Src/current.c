@@ -3,12 +3,18 @@
 #include "stm32f407xx.h"
 #include "stm32f4xx_hal_adc_ex.h"
 #include <stddef.h>
+#include <stdint.h>
 #include "foc.h"
+#include "stm32f4xx_hal_def.h"
 
 #define CURRENT_ADC_CHANNEL_COUNT 2U        // 两个ADC通道
+float iqtarget = 0.0f;
 
-static volatile uint16_t current_adc_raw[CURRENT_ADC_CHANNEL_COUNT];
+
+static volatile uint32_t current_injected_raw[CURRENT_ADC_CHANNEL_COUNT];
+static volatile uint8_t current_injected_ready;
 static uint8_t current_initialized;
+volatile uint32_t current_injected_callback_count;
 
 // 将ADC读数转化成电压值
 static float Current_RawToVoltage(uint16_t raw)
@@ -32,10 +38,6 @@ HAL_StatusTypeDef Current_Init(void)
     if (current_initialized){
         return HAL_OK;
     }
-    if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)current_adc_raw,
-                          CURRENT_ADC_CHANNEL_COUNT) != HAL_OK){
-        return HAL_ERROR;
-    }
     HAL_ADCEx_InjectedStart_IT(&hadc1);
     current_initialized = 1U;
     return HAL_OK;
@@ -43,11 +45,11 @@ HAL_StatusTypeDef Current_Init(void)
 
 HAL_StatusTypeDef Current_Read(Current_Data_t *data)
 {
-    if ((data == NULL) || (current_initialized == 0U)){
-        return HAL_ERROR;
+    if ((data == NULL) || (current_initialized == 0U) || (current_injected_ready == 0U)){
+        return HAL_BUSY;
     }
-    data->so1_raw = current_adc_raw[0];
-    data->so2_raw = current_adc_raw[1];
+    data->so1_raw = (uint16_t)current_injected_raw[0];
+    data->so2_raw = (uint16_t)current_injected_raw[1];
     data->so1_voltage = Current_RawToVoltage(data->so1_raw);
     data->so2_voltage = Current_RawToVoltage(data->so2_raw);
     data->current_a = Current_VoltageToAmps(data->so1_voltage,
@@ -59,8 +61,13 @@ HAL_StatusTypeDef Current_Read(Current_Data_t *data)
 }
 
 void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc){
-    if (hadc1.Instance == ADC1) {
-        FOC_Run(0.3f);
+    if (hadc == &hadc1) {
+        current_injected_callback_count++;
+        current_injected_raw[0] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
+        current_injected_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
+        __DMB();
+        current_injected_ready = 1U;
+        FOC_Run(iqtarget);
     }
 }
 

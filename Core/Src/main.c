@@ -20,7 +20,6 @@
 #include "main.h"
 #include "adc.h"
 #include "can.h"
-#include "dma.h"
 #include "i2c.h"
 #include "spi.h"
 #include "tim.h"
@@ -100,7 +99,6 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_DMA_Init();
   MX_ADC1_Init();
   MX_ADC2_Init();
   MX_CAN1_Init();
@@ -132,13 +130,35 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+    //HAL_Delay(3000);
+    uint32_t temp_count = 0, last_temp_count = 0;
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    Usart_RingPrintFloats(100);
-    HAL_Delay(1);
+    
+    switch (buffer_full) {
+      case 0:
+      buffer_full = 1;
+      break;
+      case 2:
+      Usart_RingPrintFloats(512);
+      buffer_full = 1;
+      break;
+    }
+    Encoder_Update();
+    temp_count = Encoder_GetCount();
+    if (temp_count > last_temp_count) {
+      iqtarget += 0.001;
+      last_temp_count = temp_count;
+    }else if (temp_count < last_temp_count) {
+      iqtarget -= 0.001;
+      last_temp_count = temp_count;
+    }
+
+    TFT_ShowFloatNum(10, 30, iqtarget, 1, 3, BLACK, WHITE, 16);
+    // HAL_Delay(1);
   }
   /* USER CODE END 3 */
 }

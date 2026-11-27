@@ -10,6 +10,9 @@
 #define CURRENT_SO1_ZERO_ADC    2048.0f
 #define CURRENT_SO2_ZERO_ADC    2048.0f
 
+extern float iqtarget;
+extern volatile uint32_t current_injected_callback_count;
+
 typedef struct
 {
     uint16_t so1_raw;
