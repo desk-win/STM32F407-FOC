@@ -7,11 +7,12 @@
 #include "foc.h"
 #include "stm32f4xx_hal_def.h"
 
-#define CURRENT_ADC_CHANNEL_COUNT 2U        // 两个ADC通道
+
 float iqtarget = 0.0f;
 
 
-static volatile uint32_t current_injected_raw[CURRENT_ADC_CHANNEL_COUNT];
+volatile uint32_t current_injected_raw[CURRENT_ADC_CHANNEL_COUNT];
+uint32_t offset_current1,offset_current2;
 static volatile uint8_t current_injected_ready;
 static uint8_t current_initialized;
 volatile uint32_t current_injected_callback_count;
@@ -53,9 +54,9 @@ HAL_StatusTypeDef Current_Read(Current_Data_t *data)
     data->so1_voltage = Current_RawToVoltage(data->so1_raw);
     data->so2_voltage = Current_RawToVoltage(data->so2_raw);
     data->current_a = Current_VoltageToAmps(data->so1_voltage,
-                                            CURRENT_SO1_ZERO_ADC);
+                                            offset_current1);
     data->current_b = Current_VoltageToAmps(data->so2_voltage,
-                                            CURRENT_SO2_ZERO_ADC);
+                                            offset_current2);
     data->current_c = (0.0f - data->current_a - data->current_b);
     return HAL_OK;
 }

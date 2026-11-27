@@ -1,15 +1,19 @@
 #include "drv8301.h"
 #include "main.h"
 #include "spi.h"
+#include "stm32f4xx_hal.h"
 #include "stm32f4xx_hal_gpio.h"
 #include "stm32f4xx_hal_spi.h"
 #include "stm32f4xx_hal_tim.h"
 #include "tim.h"
 #include "usart.h"
 #include <stdint.h>
+#include "current.h"
 
 #define CONTROL_REGISTER2_DATA   0x0191
 #define CONTROL_REGISTER3_DATA   0x0000
+#define CURRENT_REGISTER3_DATA   0x0030
+
 
 /**
 *   @brief 使能时要确保电机的相电压没有被抬高
@@ -64,8 +68,21 @@ uint16_t DRV_8301_Read(uint8_t addr){
 *
 */
 void DRV_8301_Init(void){
+    uint32_t SO1_Current = 0,SO2_Current = 0;
     DRV8301_ENGATE();
     DRV_8301_Write(0x02, CONTROL_REGISTER2_DATA);
+    // 偏置电流校准
+    DRV_8301_Write(0x03, CURRENT_REGISTER3_DATA);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+    HAL_Delay(100);
+    for (uint8_t i = 0; i<100; i++) {
+        SO1_Current += current_injected_raw[0];
+        SO2_Current += current_injected_raw[1];
+        HAL_Delay(1);
+    }
+    offset_current1 = (SO1_Current/100);
+    offset_current2 = (SO2_Current/100);
+    uart_printf("%ld, %ld\r\n",offset_current1,offset_current2);
     DRV_8301_Write(0x03, CONTROL_REGISTER3_DATA);
 
     // 回读校验

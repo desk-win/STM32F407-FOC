@@ -9,9 +9,12 @@
 #define CURRENT_ADC_MAX_VALUE   4095.0f
 #define CURRENT_SO1_ZERO_ADC    2048.0f
 #define CURRENT_SO2_ZERO_ADC    2048.0f
+#define CURRENT_ADC_CHANNEL_COUNT 2U        // 两个ADC通道
 
 extern float iqtarget;
 extern volatile uint32_t current_injected_callback_count;
+extern volatile uint32_t current_injected_raw[CURRENT_ADC_CHANNEL_COUNT];
+extern uint32_t offset_current1,offset_current2;
 
 typedef struct
 {

@@ -284,18 +284,18 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     if (Current_Read(&current) != HAL_OK) {
         uart_printf("read current fail\r\n");
     }
-    // 测试，记录
-    if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(current.current_a) == 0) {
-            buffer_full = 2;
-        }
-    }
+
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
 
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-
+        // 测试，记录
+    if (buffer_full == 1) {
+        if (Usart_RingWriteFloat(i_q) == 0) {
+            buffer_full = 2;
+        }
+    }
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     u_d = PID_Update(&FocPidD, i_d, id_target);
     u_q = PID_Update(&FocPidQ, i_q, iq_target);
@@ -340,7 +340,6 @@ void FOC_Init(float bus_voltage)
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
-    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
