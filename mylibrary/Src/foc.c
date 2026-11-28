@@ -211,8 +211,8 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 #define FOC_IQ_LIMIT_A             0.50f
 #define FOC_CURRENT_KP             0.50f
 #define FOC_CURRENT_KI             0.005f
-#define FOC_INTEGRAL_LIMIT_A       1000.0f
-#define FOC_VOLTAGE_LIMIT_V        3.0f
+#define FOC_INTEGRAL_LIMIT_A       5.0f
+#define FOC_VOLTAGE_LIMIT_V        5.0f
 #define FOC_USE_VOLTAGE_TEST       1
 #define FOC_TEST_UQ_V              0.80f
 
@@ -221,6 +221,7 @@ static PID_Control_t FocPidQ;
 static float FocElectricalOffset;
 static uint8_t FocReady;
 
+// 角度归一到0~2pi
 static float FOC_WrapAngle(float angle)
 {
     angle = fmodf(angle, FOC_TWO_PI);
@@ -230,31 +231,45 @@ static float FOC_WrapAngle(float angle)
     return angle;
 }
 
-static void FOC_PidQReset(PID_Control_t *pid)
+// 电流Iq PID
+static void FOC_IqPID(PID_Control_t *pid)
 {
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.8;
-    pid->pid_ki = 0.01f;
+    pid->pid_kp = 2.0f;
+    pid->pid_ki = 0.85f;
+    pid->pid_kd = 0.0f;
+    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
+    pid->output_max = FOC_VOLTAGE_LIMIT_V;
+    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+}
+// 电流Id PID
+static void FOC_IdPID(PID_Control_t *pid)
+{
+    pid->error = 0.0f;
+    pid->last_error = 0.0f;
+    pid->integral = 0.0f;
+    pid->pid_kp = 2.0f;
+    pid->pid_ki = 0.85f;
+    pid->pid_kd = 0.0f;
+    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
+    pid->output_max = FOC_VOLTAGE_LIMIT_V;
+    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+}
+// 位置PID
+static void FOC_PostitionPID(PID_Control_t *pid){
+    pid->error = 0.0f;
+    pid->last_error = 0.0f;
+    pid->integral = 0.0f;
+    pid->pid_kp = 2.0f;
+    pid->pid_ki = 0.85f;
     pid->pid_kd = 0.0f;
     pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
     pid->output_max = FOC_VOLTAGE_LIMIT_V;
     pid->output_min = -FOC_VOLTAGE_LIMIT_V;
 }
 
-static void FOC_PidDReset(PID_Control_t *pid)
-{
-    pid->error = 0.0f;
-    pid->last_error = 0.0f;
-    pid->integral = 0.0f;
-    pid->pid_kp = 0.8f;
-    pid->pid_ki = 0.01f;
-    pid->pid_kd = 0.0f;
-    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
-    pid->output_max = FOC_VOLTAGE_LIMIT_V;
-    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
-}
 
 static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
 {
@@ -269,10 +284,15 @@ static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
                 (uint16_t)(duty_c * arr + 0.5f));
 }
 
+// 位置环
+static void FOC_PostitionStep(float measure_angle, float target_angle){
+
+}
+
 
 volatile uint8_t buffer_full = 0;
-
-
+float test_uq,test_ud;
+// 电流环
 static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_target)
 {
     Current_Data_t current;
@@ -290,16 +310,12 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
 
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-        // 测试，记录
-    if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(i_q) == 0) {
-            buffer_full = 2;
-        }
-    }
+    
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     u_d = PID_Update(&FocPidD, i_d, id_target);
     u_q = PID_Update(&FocPidQ, i_q, iq_target);
-
+    test_ud = u_d;
+    test_uq = u_q;
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
@@ -328,8 +344,8 @@ void FOC_Init(float bus_voltage)
 {
     FocElectricalOffset = 0.0f;
     FocReady = 0U;
-    FOC_PidDReset(&FocPidD);
-    FOC_PidQReset(&FocPidQ);
+    FOC_IdPID(&FocPidD);
+    FOC_IqPID(&FocPidQ);
 
     /* 1. 先关闭栅极驱动，避免上电瞬间输出不确定 */
     HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_RESET);
@@ -359,19 +375,30 @@ void FOC_Init(float bus_voltage)
     }
     
     /* 5. 读取对齐后的电角度，计算后续运行使用的角度偏置 */
-    AS5600_ReadElectricalRadAngle(&FocElectricalOffset);
+    AS5600_ReadMechanicalElectricalAngles(NULL, NULL, &FocElectricalOffset);
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
     FocElectricalOffset = 0.85f;
-    TFT_ShowFloatNum(10, 10, FocElectricalOffset, 2, 3, BLACK, WHITE, 16);
     FocReady = 1U;
 }
 
-// 放在主循环里面1ms读取一次角度
-volatile float loop_angle = 0.0f;
+// 放在定时器里面200us读取一次角度
+volatile float current_angle = 0.0f;        // 电角度
+volatile float loop_angle = 0.0f;           // 多圈机械角度
+volatile float loop_speed = 0.0f;           // 用机械角度计算得到
+uint16_t raw_angle = 0, last_raw_angle = 0;
 void Loop_AngleRead(void){
-    AS5600_ReadElectricalRadAngle(&loop_angle);
-    loop_angle = FOC_WrapAngle(loop_angle-FocElectricalOffset);
+    AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &current_angle);
+    current_angle = FOC_WrapAngle(current_angle-FocElectricalOffset);
+    int16_t rawangle_gap = AS5600_GetAngleDelta(raw_angle, last_raw_angle);
+    loop_speed = ((float)rawangle_gap * (2.0f * 3.1415926f) / 4096.0f) / 0.0002f;
+    last_raw_angle = raw_angle;
+        // 测试，记录
+    if (buffer_full == 1) {
+        if (Usart_RingWriteFloat(loop_speed) == 0) {
+            buffer_full = 2;
+        }
+    }
 }
 
 void FOC_Run(float iq_target)
@@ -379,7 +406,7 @@ void FOC_Run(float iq_target)
     if (FocReady == 0U) {
         return;
     }
-    FOC_CurrentStep(loop_angle, 0.0f, iq_target);
+    FOC_CurrentStep(current_angle, 0.0f, iq_target);
 }
 
 /***************************/

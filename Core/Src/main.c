@@ -150,14 +150,16 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      iqtarget += 0.001;
+      iqtarget += 0.01;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      iqtarget -= 0.001;
+      iqtarget -= 0.01;
       last_temp_count = temp_count;
     }
-
-    TFT_ShowFloatNum(10, 30, iqtarget, 1, 3, BLACK, WHITE, 16);
+    
+    TFT_ShowFloatNum(10, 5, iqtarget, 1, 3, BLACK, WHITE, 16);
+    TFT_ShowFloatNum(10, 21, test_ud, 1, 3, BLACK, WHITE, 16);
+    TFT_ShowFloatNum(10, 37, test_uq, 1, 3, BLACK, WHITE, 16);
     // HAL_Delay(1);
   }
   /* USER CODE END 3 */

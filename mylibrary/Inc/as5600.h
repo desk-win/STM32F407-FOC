@@ -13,13 +13,12 @@ HAL_StatusTypeDef AS5600_Init(void);
 HAL_StatusTypeDef AS5600_ReadRawAngle(uint16_t *raw_angle);
 HAL_StatusTypeDef AS5600_ReadAngle(float *angle_deg);
 HAL_StatusTypeDef AS5600_ReadRadAngle(float *angle_deg);
-/* 读取连续机械弧度，可超过 2*pi，也可小于 0 */
-HAL_StatusTypeDef AS5600_ReadContinuousRadAngle(float *angle_rad);
-/* 非阻塞请求电角度：立即返回最近结果，并由 I2C 中断刷新 */
-HAL_StatusTypeDef AS5600_ReadElectricalRadAngle(volatile float *angle_rad);
-/* 一次读取同时得到连续机械弧度和电角度 */
-HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(float *mechanical_rad,
-                                                        float *electrical_rad);
+/* 非阻塞读取原始角度、多圈机械角度和电角度，并由 I2C 中断刷新 */
+HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(uint16_t *raw_angle,
+                                                        volatile float *mechanical_rad,
+                                                        volatile float *electrical_rad);
+float AS5600_UpdateAngleTracking(uint16_t raw_angle);
+int16_t AS5600_GetAngleDelta(uint16_t raw_angle, uint16_t last_raw_angle);
 
 void AS5600_GetElectricalRadAngle(float *angle_rad);
 // 总线死锁恢复

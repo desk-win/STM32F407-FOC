@@ -21,6 +21,7 @@ static uint8_t as5600_angle_initialized;
 
 /* 异步角度读取状态 */
 static uint8_t as5600_raw_angle_data[2];
+static volatile uint16_t as5600_raw_angle;
 static volatile float as5600_electrical_rad;
 static volatile uint8_t as5600_i2c_busy;
 
@@ -42,7 +43,7 @@ static void AS5600_ResetAngleTracking(uint16_t raw_angle)
 }
 
 /* 计算相邻两次原始角度的带符号增量，并处理 0/4095 边界 */
-static int16_t AS5600_GetAngleDelta(uint16_t raw_angle, uint16_t last_raw_angle)
+int16_t AS5600_GetAngleDelta(uint16_t raw_angle, uint16_t last_raw_angle)
 {
     int32_t delta = (int32_t)raw_angle - (int32_t)last_raw_angle;
 
@@ -59,7 +60,7 @@ static int16_t AS5600_GetAngleDelta(uint16_t raw_angle, uint16_t last_raw_angle)
 }
 
 /* 根据最新原始角度更新多圈机械角度 */
-static float AS5600_UpdateAngleTracking(uint16_t raw_angle)
+float AS5600_UpdateAngleTracking(uint16_t raw_angle)
 {
     int16_t delta;
 
@@ -77,7 +78,7 @@ static float AS5600_UpdateAngleTracking(uint16_t raw_angle)
 }
 
 /* 原始角度换算为电角度 */
-static float AS5600_RawToElectricalRad(uint16_t raw_angle)
+float AS5600_RawToElectricalRad(uint16_t raw_angle)
 {
     float single_turn_rad = AS5600_ANGLE_DIRECTION *
                             (float)raw_angle * TWO_PI / AS5600_ANGLE_COUNTS;
@@ -85,7 +86,10 @@ static float AS5600_RawToElectricalRad(uint16_t raw_angle)
     return AS5600_WrapRadAngle(single_turn_rad * AS5600_POLE_PAIRS +
                                AS5600_ELECTRICAL_OFFSET_RAD);
 }
-
+/**
+*   @brief AS5600初始化
+*
+*/
 HAL_StatusTypeDef AS5600_Init(void)
 {
     uint8_t status;
@@ -109,6 +113,7 @@ HAL_StatusTypeDef AS5600_Init(void)
     {
         /* 每次初始化都以当前位置重新建立多圈角度基准 */
         AS5600_ResetAngleTracking(raw_angle);
+        as5600_raw_angle = raw_angle;
         as5600_electrical_rad = AS5600_RawToElectricalRad(raw_angle);
     }else { 
         uart_printf("fail in 3\r\n");
@@ -116,6 +121,10 @@ HAL_StatusTypeDef AS5600_Init(void)
     return result;
 }
 
+/**
+*   @brief 直接得到的原始角度数据
+*
+*/
 HAL_StatusTypeDef AS5600_ReadRawAngle(uint16_t *raw_angle)
 {
     uint8_t data[2];
@@ -130,6 +139,8 @@ HAL_StatusTypeDef AS5600_ReadRawAngle(uint16_t *raw_angle)
         *raw_angle=(uint16_t)((data[0]<<8)|data[1]);
         /* 所有原始角度读取都同步更新多圈累计状态 */
         AS5600_UpdateAngleTracking(*raw_angle);
+        as5600_raw_angle = *raw_angle;
+        as5600_electrical_rad = AS5600_RawToElectricalRad(*raw_angle);
     }
     return result;
 }
@@ -151,57 +162,35 @@ HAL_StatusTypeDef AS5600_ReadAngle(float *angle_deg)
     return result;
 }
 
-HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(float *mechanical_rad,
-                                                        float *electrical_rad)
+/**
+*   @brief 同时获取电角度、多圈机械角度、原始角度值
+*
+*/
+HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(uint16_t *raw_angle,
+                                                        volatile float *mechanical_rad,
+                                                        volatile float *electrical_rad)
 {
-    uint16_t raw_angle;
-    float electrical;
+    uint32_t primask;
     HAL_StatusTypeDef result;
 
-    /* 两个输出指针不能同时为空 */
-    if ((mechanical_rad == NULL) && (electrical_rad == NULL))
+    if ((raw_angle == NULL) && (mechanical_rad == NULL) && (electrical_rad == NULL))
     {
         return HAL_ERROR;
     }
 
-    /* 读取单圈原始角度，同时更新多圈累计角度 */
-    result = AS5600_ReadRawAngle(&raw_angle);
-    if (result != HAL_OK)
-    {
-        return result;
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (raw_angle != NULL) {
+        *raw_angle = as5600_raw_angle;
     }
-
-    /* 输出多圈连续机械角度 */
-    if (mechanical_rad != NULL)
-    {
+    if (mechanical_rad != NULL) {
         *mechanical_rad = as5600_continuous_rad;
     }
-
-    /* 机械角度乘以极对数得到电角度，并归一化到 [0, 2*pi) */
-    if (electrical_rad != NULL)
-    {
-        electrical = AS5600_RawToElectricalRad(raw_angle);
-        *electrical_rad = electrical;
-        as5600_electrical_rad = electrical;
+    if (electrical_rad != NULL) {
+        *electrical_rad = as5600_electrical_rad;
     }
+    __set_PRIMASK(primask);
 
-    return HAL_OK;
-}
-
-HAL_StatusTypeDef AS5600_ReadContinuousRadAngle(float *angle_rad)
-{
-    /* 只读取连续机械弧度 */
-    return AS5600_ReadMechanicalElectricalAngles(angle_rad, NULL);
-}
-
-HAL_StatusTypeDef AS5600_ReadElectricalRadAngle(volatile float *angle_rad)
-{
-    HAL_StatusTypeDef result;
-
-    if (angle_rad == NULL) return HAL_ERROR;
-
-    /* 立即返回最近一次结果，并尝试启动下一次中断读取。 */
-    *angle_rad = as5600_electrical_rad;
     if (as5600_i2c_busy) return HAL_BUSY;
 
     as5600_i2c_busy = 1U;
@@ -215,7 +204,7 @@ HAL_StatusTypeDef AS5600_ReadElectricalRadAngle(volatile float *angle_rad)
     return result;
 }
 
-/* I2C 读取完成后更新最新电角度。 */
+/* I2C 读取完成后统一更新原始值、多圈机械角度和电角度。 */
 void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     uint16_t raw_angle;
@@ -224,6 +213,7 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 
     raw_angle = (uint16_t)(((uint16_t)as5600_raw_angle_data[0] << 8) |
                             as5600_raw_angle_data[1]);
+    as5600_raw_angle = raw_angle;
     AS5600_UpdateAngleTracking(raw_angle);
     as5600_electrical_rad = AS5600_RawToElectricalRad(raw_angle);
     as5600_i2c_busy = 0U;
@@ -291,7 +281,7 @@ static void AS5600_DelayUs(uint32_t delay_us)
     }
 }
 
-static uint8_t AS5600_RecoveryAllowed(void)
+uint8_t AS5600_RecoveryAllowed(void)
 {
     uint32_t now = HAL_GetTick();
 
