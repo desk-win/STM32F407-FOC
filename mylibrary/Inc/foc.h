@@ -12,6 +12,9 @@ extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
 extern float test_uq,test_ud;
 
+/********速度kp值测试*******/
+extern float speed_kp;
+/**************************/
 typedef struct
 {
     uint8_t sector;
@@ -40,7 +43,7 @@ void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
 
 void FOC_Init(float bus_voltage);
 void Loop_AngleRead(void);
-void FOC_Run(float iq_target);
+void FOC_Run(void);
 
 #endif
 

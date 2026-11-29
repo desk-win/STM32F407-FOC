@@ -2,6 +2,7 @@
 #include "as5600.h"
 #include "current.h"
 #include "drv8301.h"
+#include "dwt.h"
 #include "main.h"
 #include "pid.h"
 #include "stm32f4xx_hal.h"
@@ -215,11 +216,20 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 #define FOC_VOLTAGE_LIMIT_V        5.0f
 #define FOC_USE_VOLTAGE_TEST       1
 #define FOC_TEST_UQ_V              0.80f
+#define LOOP_SPEED_MIN_DT_US       50U
+#define LOOP_SPEED_MAX_DT_US       20000U
+#define LOOP_SPEED_ZERO_TIMEOUT_US 50000U
+#define LOOP_SPEED_FILTER_ALPHA    0.25f
 
 static PID_Control_t FocPidD;
 static PID_Control_t FocPidQ;
+static PID_Control_t FocPidPosition;
+static PID_Control_t FocPidSpeed;
 static float FocElectricalOffset;
 static uint8_t FocReady;
+static float loop_speed_last_angle;
+static uint32_t loop_speed_last_time_us;
+static uint8_t loop_speed_initialized;
 
 // 角度归一到0~2pi
 static float FOC_WrapAngle(float angle)
@@ -232,38 +242,52 @@ static float FOC_WrapAngle(float angle)
 }
 
 // 电流Iq PID
-static void FOC_IqPID(PID_Control_t *pid)
+void FOC_IqPID(PID_Control_t *pid)
 {
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 2.0f;
-    pid->pid_ki = 0.85f;
+    pid->pid_kp = 1.0f;
+    pid->pid_ki = 0.8f;
     pid->pid_kd = 0.0f;
     pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
     pid->output_max = FOC_VOLTAGE_LIMIT_V;
     pid->output_min = -FOC_VOLTAGE_LIMIT_V;
 }
 // 电流Id PID
-static void FOC_IdPID(PID_Control_t *pid)
+void FOC_IdPID(PID_Control_t *pid)
 {
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 2.0f;
-    pid->pid_ki = 0.85f;
+    pid->pid_kp = 1.0f;
+    pid->pid_ki = 0.8f;
     pid->pid_kd = 0.0f;
     pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
     pid->output_max = FOC_VOLTAGE_LIMIT_V;
     pid->output_min = -FOC_VOLTAGE_LIMIT_V;
 }
+// 速度环pid调试1，kp
+float speed_kp = 5.0;
 // 位置PID
-static void FOC_PostitionPID(PID_Control_t *pid){
+void FOC_PositionPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 2.0f;
-    pid->pid_ki = 0.85f;
+    pid->pid_kp = 5.0f;
+    pid->pid_ki = 0.12f;
+    pid->pid_kd = 0.0f;
+    pid->integral_pole = 30.0f;
+    pid->output_max = 30.0f;
+    pid->output_min = -30.0f;
+}
+// 速度PID
+void FOC_SpeedPID(PID_Control_t *pid){
+    pid->error = 0.0f;
+    pid->last_error = 0.0f;
+    pid->integral = 0.0f;
+    pid->pid_kp = 0.035f;
+    pid->pid_ki = 0.003f;
     pid->pid_kd = 0.0f;
     pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
     pid->output_max = FOC_VOLTAGE_LIMIT_V;
@@ -285,10 +309,16 @@ static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
 }
 
 // 位置环
-static void FOC_PostitionStep(float measure_angle, float target_angle){
-
+float FOC_PositionStep(float measure_angle, float target_angle){
+    float postition = PID_Update(&FocPidPosition, measure_angle, target_angle);
+    return postition;
 }
 
+// 速度环
+float FOC_SpeedSetp(float measure_speed, float target_speed){
+    float speed = PID_Update(&FocPidSpeed, measure_speed, target_speed);
+    return speed;
+}
 
 volatile uint8_t buffer_full = 0;
 float test_uq,test_ud;
@@ -346,7 +376,8 @@ void FOC_Init(float bus_voltage)
     FocReady = 0U;
     FOC_IdPID(&FocPidD);
     FOC_IqPID(&FocPidQ);
-
+    FOC_PositionPID(&FocPidPosition);
+    FOC_SpeedPID(&FocPidSpeed);
     /* 1. 先关闭栅极驱动，避免上电瞬间输出不确定 */
     HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_RESET);
     HAL_Delay(10);
@@ -386,25 +417,62 @@ void FOC_Init(float bus_voltage)
 volatile float current_angle = 0.0f;        // 电角度
 volatile float loop_angle = 0.0f;           // 多圈机械角度
 volatile float loop_speed = 0.0f;           // 用机械角度计算得到
-uint16_t raw_angle = 0, last_raw_angle = 0;
+uint16_t raw_angle = 0;
 void Loop_AngleRead(void){
     AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &current_angle);
     current_angle = FOC_WrapAngle(current_angle-FocElectricalOffset);
-    int16_t rawangle_gap = AS5600_GetAngleDelta(raw_angle, last_raw_angle);
-    loop_speed = ((float)rawangle_gap * (2.0f * 3.1415926f) / 4096.0f) / 0.0002f;
-    last_raw_angle = raw_angle;
-        // 测试，记录
+
+    uint32_t now_us = Get_DWTTime();
+    if (loop_speed_initialized == 0U) {
+        loop_speed_last_angle = loop_angle;
+        loop_speed_last_time_us = now_us;
+        loop_speed_initialized = 1U;
+    } else if (loop_angle != loop_speed_last_angle) {
+        uint32_t dt_us = now_us - loop_speed_last_time_us;
+        if (dt_us < LOOP_SPEED_MIN_DT_US) {
+            dt_us = LOOP_SPEED_MIN_DT_US;
+        } else if (dt_us > LOOP_SPEED_MAX_DT_US) {
+            dt_us = LOOP_SPEED_MAX_DT_US;
+        }
+
+        float instant_speed =
+            (loop_angle - loop_speed_last_angle) / ((float)dt_us * 0.000001f);
+    
+        loop_speed += LOOP_SPEED_FILTER_ALPHA * (instant_speed - loop_speed);
+        loop_speed_last_angle = loop_angle;
+        loop_speed_last_time_us = now_us;
+    } else if ((uint32_t)(now_us - loop_speed_last_time_us) >
+               LOOP_SPEED_ZERO_TIMEOUT_US) {
+        loop_speed = 0.0f;
+    }
+    // 测试，记录
     if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(loop_speed) == 0) {
+        if (Usart_RingWriteFloat(loop_angle) == 0) {
             buffer_full = 2;
         }
     }
+    
+    
 }
 
-void FOC_Run(float iq_target)
+float position_target, iq_target, speed_target;
+void FOC_Run(void)
 {
+    static uint8_t speed_fqe_count = 0;
+    static uint8_t position_fqe_count = 0;
     if (FocReady == 0U) {
         return;
+    }
+    speed_fqe_count++;
+    position_fqe_count++;
+    if (position_fqe_count >= 25) {
+        position_fqe_count = 0;
+        speed_target = FOC_PositionStep(loop_angle, position_target);
+    }
+    
+    if (speed_fqe_count >= 5) {
+        speed_fqe_count = 0;
+        iq_target = FOC_SpeedSetp(loop_speed, speed_target);
     }
     FOC_CurrentStep(current_angle, 0.0f, iq_target);
 }

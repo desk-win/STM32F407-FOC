@@ -150,14 +150,14 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      iqtarget += 0.01;
+      speed_kp += 0.1f;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      iqtarget -= 0.01;
+      speed_kp -= 0.1f;
       last_temp_count = temp_count;
     }
     
-    TFT_ShowFloatNum(10, 5, iqtarget, 1, 3, BLACK, WHITE, 16);
+    TFT_ShowFloatNum(10, 5, speed_kp, 2, 2, BLACK, WHITE, 16);
     TFT_ShowFloatNum(10, 21, test_ud, 1, 3, BLACK, WHITE, 16);
     TFT_ShowFloatNum(10, 37, test_uq, 1, 3, BLACK, WHITE, 16);
     // HAL_Delay(1);
