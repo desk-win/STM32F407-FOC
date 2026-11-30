@@ -42,6 +42,7 @@ void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
 
 
 void FOC_Init(float bus_voltage);
+void FOC_SetBusVoltage(float bus_voltage);
 void Loop_AngleRead(void);
 void FOC_Run(void);
 

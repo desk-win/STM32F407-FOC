@@ -59,8 +59,18 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define MOTOR_CS_Pin GPIO_PIN_13
 #define MOTOR_CS_GPIO_Port GPIOC
+#define DRIVER_TEMP_Pin GPIO_PIN_0
+#define DRIVER_TEMP_GPIO_Port GPIOC
+#define PVDDSENSE_Pin GPIO_PIN_1
+#define PVDDSENSE_GPIO_Port GPIOC
+#define ASENSE_Pin GPIO_PIN_2
+#define ASENSE_GPIO_Port GPIOC
+#define BSENSE_Pin GPIO_PIN_3
+#define BSENSE_GPIO_Port GPIOC
 #define TFT_CS_Pin GPIO_PIN_4
 #define TFT_CS_GPIO_Port GPIOA
+#define CSENSE_Pin GPIO_PIN_4
+#define CSENSE_GPIO_Port GPIOC
 #define MOTOR_GATE_Pin GPIO_PIN_12
 #define MOTOR_GATE_GPIO_Port GPIOB
 #define TFT_DC_Pin GPIO_PIN_6

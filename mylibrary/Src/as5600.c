@@ -254,7 +254,7 @@ HAL_StatusTypeDef AS5600_ReadRadAngle(float *angle_deg){
 *   @brief 速度滑动滤波测速窗口
 *
 */
-#define FILTER_N    10                      // 窗口大小
+#define FILTER_N    20                      // 窗口大小
 float Filter_Window[FILTER_N];             // 滑动滤波窗口
 float Filter_Speed(float speed){
     static uint8_t index = 0;

@@ -35,6 +35,7 @@
 #include "current.h"
 #include "foc.h"
 #include "dwt.h"
+#include "adc2_monitor.h"
 #include <stdint.h>
 /* USER CODE END Includes */
 
@@ -109,6 +110,10 @@ int main(void)
   MX_USART3_UART_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  ADC2_MonitorData_t monitor_data = {0};
+  uint32_t last_monitor_tick = 0U;
+  float initial_bus_voltage = 12.0f;
+
   if (Current_Init() != HAL_OK) {
     uart_printf("current init fail\r\n");
   }else {
@@ -123,8 +128,14 @@ int main(void)
   Encoder_Init();
   DRV_8301_Init();
   DWT_Init();
+  if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
+    initial_bus_voltage = monitor_data.bus_voltage;
+    ADC2_MonitorDisplay(&monitor_data);
+  } else {
+    uart_printf("adc2 monitor read fail, use 12.0V\r\n");
+  }
   /* 启动 PWM、初始化电流 PI，并自动完成一次电角度对齐 */
-  FOC_Init(12.0f);
+  FOC_Init(initial_bus_voltage);
   HAL_TIM_Base_Start_IT(&htim2);
   /* USER CODE END 2 */
 
@@ -150,16 +161,27 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      current_kp += 0.001f;
+      current_kp += 0.01f;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      current_kp -= 0.001f;
+      current_kp -= 0.01f;
       last_temp_count = temp_count;
     }
     
-    TFT_ShowFloatNum(10, 5, current_kp, 2, 3, BLACK, WHITE, 16);
-    TFT_ShowFloatNum(10, 21, test_ud, 1, 3, BLACK, WHITE, 16);
-    TFT_ShowFloatNum(10, 37, test_uq, 1, 3, BLACK, WHITE, 16);
+    if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
+      last_monitor_tick = HAL_GetTick();
+      if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
+        FOC_SetBusVoltage(monitor_data.bus_voltage);
+        ADC2_MonitorDisplay(&monitor_data);
+      }
+    }
+
+    TFT_ShowString(0, 60, (const uint8_t *)"KP:", BLACK, WHITE, 12, 0);
+    TFT_ShowFloatNum(18, 60, current_kp, 1, 2, BLACK, WHITE, 12);
+    TFT_ShowString(48, 60, (const uint8_t *)"UD:", BLACK, WHITE, 12, 0);
+    TFT_ShowFloatNum(66, 60, test_ud, 1, 2, BLACK, WHITE, 12);
+    TFT_ShowString(102, 60, (const uint8_t *)"UQ:", BLACK, WHITE, 12, 0);
+    TFT_ShowFloatNum(120, 60, test_uq, 1, 2, BLACK, WHITE, 12);
     // HAL_Delay(1);
   }
   /* USER CODE END 3 */

@@ -58,6 +58,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Mylibrary/Src/drv8301.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Mylibrary/Src/pid.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Mylibrary/Src/dwt.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Mylibrary/Src/adc2_monitor.c
 )
 
 # Add include paths

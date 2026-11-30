@@ -19,7 +19,9 @@
 #define SQRT3OF3    0.577350f
 #define SQRT3OF2    0.866025f        // 2分之根号3的值
 #define TWO_THIRDS  0.6666667f
-#define UDC         12.0f
+#define FOC_BUS_VOLTAGE_DEFAULT 12.0f
+#define FOC_BUS_VOLTAGE_MIN      1.0f
+#define FOC_BUS_VOLTAGE_MAX      100.0f
 
 /**
 *   @brief 对输入变量进行克拉克变换
@@ -227,6 +229,7 @@ static PID_Control_t FocPidPosition;
 static PID_Control_t FocPidSpeed;
 static float FocElectricalOffset;
 static uint8_t FocReady;
+static volatile float FocBusVoltage = FOC_BUS_VOLTAGE_DEFAULT;
 static float loop_speed_last_angle;
 static uint32_t loop_speed_last_time_us;
 static uint8_t loop_speed_initialized;
@@ -241,7 +244,7 @@ static float FOC_WrapAngle(float angle)
     return angle;
 }
 
-float current_kp = 0.0f;
+float current_kp = 0.15f;
 // 电流Iq PID
 void FOC_IqPID(PID_Control_t *pid)
 {
@@ -272,8 +275,8 @@ void FOC_PositionPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 5.0f;
-    pid->pid_ki = 0.12f;
+    pid->pid_kp = 4.9f;
+    pid->pid_ki = 1.1f;
     pid->pid_kd = 0.0f;
     pid->output_max = 60.0f;
     pid->output_min = -60.0f;
@@ -283,8 +286,8 @@ void FOC_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.1f;
-    pid->pid_ki = 0.0f;
+    pid->pid_kp = 0.12f;
+    pid->pid_ki = 0.013f;
     pid->pid_kd = 0.0f;
     pid->output_max = 5.0f;
     pid->output_min = -5.0f;
@@ -325,6 +328,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     float i_alpha, i_beta, i_q, i_d;
     float u_q, u_d, u_alpha, u_beta;
     float duty_a, duty_b, duty_c;
+    float bus_voltage = FocBusVoltage;
 
     /* 1. 读取三相电流，第三相由基尔霍夫电流定律得到 */
     if (Current_Read(&current) != HAL_OK) {
@@ -345,7 +349,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
-    FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
+    FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
     /* 7. 将占空比写入 TIM1 三路比较寄存器 */
     FOC_ApplyDuty(duty_a, duty_b, duty_c);
     return HAL_OK;
@@ -366,8 +370,17 @@ void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
     *duty_c = duty.duty_c;
 }
 
+void FOC_SetBusVoltage(float bus_voltage)
+{
+    if ((bus_voltage >= FOC_BUS_VOLTAGE_MIN) &&
+        (bus_voltage <= FOC_BUS_VOLTAGE_MAX)) {
+        FocBusVoltage = bus_voltage;
+    }
+}
+
 void FOC_Init(float bus_voltage)
 {
+    FOC_SetBusVoltage(bus_voltage);
     FocElectricalOffset = 0.0f;
     FocReady = 0U;
     FOC_IdPID(&FocPidD);
@@ -396,7 +409,7 @@ void FOC_Init(float bus_voltage)
         float u_alpha, u_beta;
         float duty_a, duty_b, duty_c;
         FOC_RePark(0.8f, 0.0f, 0.0f, &u_alpha, &u_beta);
-        FOC_SVPWM(u_alpha, u_beta, UDC, &duty_a, &duty_b, &duty_c);
+        FOC_SVPWM(u_alpha, u_beta, FocBusVoltage, &duty_a, &duty_b, &duty_c);
         FOC_ApplyDuty(duty_a, duty_b, duty_c);
         HAL_Delay(20);
     }
@@ -444,14 +457,14 @@ void Loop_AngleRead(void){
     
      // 测试，记录
     if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(loop_speed) == 0) {
+        if (Usart_RingWriteFloat(loop_angle) == 0) {
             buffer_full = 2;
         }
     }
     
 }
 
-float position_target = 0, iq_target, speed_target = 10.0f;
+float position_target = 1.0, iq_target, speed_target;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
@@ -461,13 +474,12 @@ void FOC_Run(void)
     }
     speed_fqe_count++;
     position_fqe_count++;
-    
-    // if (position_fqe_count >= 25) {
-    //     position_fqe_count = 0;
-    //     speed_target = FOC_PositionStep(loop_angle, position_target);
-    // }
-    // 速度环测试
-    FocPidSpeed.pid_ki = current_kp;
+
+    FocPidPosition.pid_ki = current_kp;
+    if (position_fqe_count >= 25) {
+        position_fqe_count = 0;
+        speed_target = FOC_PositionStep(loop_angle, position_target);
+    }
     if (speed_fqe_count >= 5) {
         speed_fqe_count = 0;
         loop_speed = Filter_Speed(loop_speed);
