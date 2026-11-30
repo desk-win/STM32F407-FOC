@@ -241,18 +241,18 @@ static float FOC_WrapAngle(float angle)
     return angle;
 }
 
+float current_kp = 0.0f;
 // 电流Iq PID
 void FOC_IqPID(PID_Control_t *pid)
 {
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.0f;
-    pid->pid_ki = 0.8f;
+    pid->pid_kp = 1.7f;
+    pid->pid_ki = 0.008f;
     pid->pid_kd = 0.0f;
-    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
-    pid->output_max = FOC_VOLTAGE_LIMIT_V;
-    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+    pid->output_max = 5.0f;
+    pid->output_min = -5.0f;
 }
 // 电流Id PID
 void FOC_IdPID(PID_Control_t *pid)
@@ -260,15 +260,13 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.0f;
-    pid->pid_ki = 0.8f;
+    pid->pid_kp = 1.7f;
+    pid->pid_ki = 0.008f;
     pid->pid_kd = 0.0f;
-    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
-    pid->output_max = FOC_VOLTAGE_LIMIT_V;
-    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+    pid->output_max = 5.0f;
+    pid->output_min = -5.0f;
 }
-// 速度环pid调试1，kp
-float speed_kp = 5.0;
+
 // 位置PID
 void FOC_PositionPID(PID_Control_t *pid){
     pid->error = 0.0f;
@@ -277,21 +275,19 @@ void FOC_PositionPID(PID_Control_t *pid){
     pid->pid_kp = 5.0f;
     pid->pid_ki = 0.12f;
     pid->pid_kd = 0.0f;
-    pid->integral_pole = 30.0f;
-    pid->output_max = 30.0f;
-    pid->output_min = -30.0f;
+    pid->output_max = 60.0f;
+    pid->output_min = -60.0f;
 }
 // 速度PID
 void FOC_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.035f;
-    pid->pid_ki = 0.003f;
+    pid->pid_kp = 0.1f;
+    pid->pid_ki = 0.0f;
     pid->pid_kd = 0.0f;
-    pid->integral_pole = FOC_INTEGRAL_LIMIT_A;
-    pid->output_max = FOC_VOLTAGE_LIMIT_V;
-    pid->output_min = -FOC_VOLTAGE_LIMIT_V;
+    pid->output_max = 5.0f;
+    pid->output_min = -5.0f;
 }
 
 
@@ -321,7 +317,7 @@ float FOC_SpeedSetp(float measure_speed, float target_speed){
 }
 
 volatile uint8_t buffer_full = 0;
-float test_uq,test_ud;
+float test_uq = 0.0f,test_ud = 0.0f;
 // 电流环
 static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_target)
 {
@@ -340,7 +336,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
 
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-    
+   
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     u_d = PID_Update(&FocPidD, i_d, id_target);
     u_q = PID_Update(&FocPidQ, i_q, iq_target);
@@ -445,17 +441,17 @@ void Loop_AngleRead(void){
                LOOP_SPEED_ZERO_TIMEOUT_US) {
         loop_speed = 0.0f;
     }
-    // 测试，记录
+    
+     // 测试，记录
     if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(loop_angle) == 0) {
+        if (Usart_RingWriteFloat(loop_speed) == 0) {
             buffer_full = 2;
         }
     }
     
-    
 }
 
-float position_target, iq_target, speed_target;
+float position_target = 0, iq_target, speed_target = 10.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
@@ -465,16 +461,21 @@ void FOC_Run(void)
     }
     speed_fqe_count++;
     position_fqe_count++;
-    if (position_fqe_count >= 25) {
-        position_fqe_count = 0;
-        speed_target = FOC_PositionStep(loop_angle, position_target);
-    }
     
+    // if (position_fqe_count >= 25) {
+    //     position_fqe_count = 0;
+    //     speed_target = FOC_PositionStep(loop_angle, position_target);
+    // }
+    // 速度环测试
+    FocPidSpeed.pid_ki = current_kp;
     if (speed_fqe_count >= 5) {
         speed_fqe_count = 0;
+        loop_speed = Filter_Speed(loop_speed);
         iq_target = FOC_SpeedSetp(loop_speed, speed_target);
     }
+
     FOC_CurrentStep(current_angle, 0.0f, iq_target);
+    
 }
 
 /***************************/

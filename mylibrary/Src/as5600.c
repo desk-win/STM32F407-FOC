@@ -5,6 +5,7 @@
 #include "usart.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define AS5600_STATUS_REG       0x0BU
 #define AS5600_I2C_TIMEOUT      1000U
@@ -248,6 +249,25 @@ HAL_StatusTypeDef AS5600_ReadRadAngle(float *angle_deg){
     }
     return result;
 }
+
+/**
+*   @brief 速度滑动滤波测速窗口
+*
+*/
+#define FILTER_N    10                      // 窗口大小
+float Filter_Window[FILTER_N];             // 滑动滤波窗口
+float Filter_Speed(float speed){
+    static uint8_t index = 0;
+    static float sum = 0.0f;
+
+    sum -= Filter_Window[index];   // 减去最老的值
+    Filter_Window[index] = speed;
+    sum += speed;                  // 加上新值
+
+    if (++index >= FILTER_N) index = 0;
+    return (sum / FILTER_N);
+}
+
 
 /*******************I2C总线死锁恢复*******************/
 #define AS5600_BUS_DELAY_US             10U

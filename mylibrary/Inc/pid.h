@@ -10,10 +10,11 @@ typedef struct{
     float error;
     float last_error;
     float integral;
-    float integral_pole;
+    uint32_t now_tick;
+    uint32_t last_tick;
     float output_max;
     float output_min;
-
+    uint8_t time_initialized;           // 判断是否第一次执行
 } PID_Control_t;
 
 float PID_Update(PID_Control_t *pid, float now_data, float target);

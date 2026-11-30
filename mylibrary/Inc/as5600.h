@@ -19,6 +19,7 @@ HAL_StatusTypeDef AS5600_ReadMechanicalElectricalAngles(uint16_t *raw_angle,
                                                         volatile float *electrical_rad);
 float AS5600_UpdateAngleTracking(uint16_t raw_angle);
 int16_t AS5600_GetAngleDelta(uint16_t raw_angle, uint16_t last_raw_angle);
+float Filter_Speed(float speed);
 
 void AS5600_GetElectricalRadAngle(float *angle_rad);
 // 总线死锁恢复
