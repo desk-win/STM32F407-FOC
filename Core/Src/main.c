@@ -22,6 +22,7 @@
 #include "can.h"
 #include "i2c.h"
 #include "spi.h"
+#include "stm32f4xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -37,6 +38,8 @@
 #include "dwt.h"
 #include "adc2_monitor.h"
 #include <stdint.h>
+#include "led.h"
+#include "foc_smo.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -137,11 +140,11 @@ int main(void)
   /* 启动 PWM、初始化电流 PI，并自动完成一次电角度对齐 */
   FOC_Init(initial_bus_voltage);
   HAL_TIM_Base_Start_IT(&htim2);
+  Smo_Init(&test_smo);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-    //HAL_Delay(3000);
     uint32_t temp_count = 0, last_temp_count = 0;
   while (1)
   {
@@ -149,15 +152,15 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     
-    switch (buffer_full) {
-      case 0:
-      buffer_full = 1;
-      break;
-      case 2:
-      Usart_RingPrintFloats(512);
-      buffer_full = 1;
-      break;
-    }
+    // switch (buffer_full) {
+    //   case 0:
+    //   buffer_full = 1;
+    //   break;
+    //   case 2:
+    //   Usart_RingPrintFloats(512);
+    //   buffer_full = 1;
+    //   break;
+    // }
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
@@ -175,13 +178,17 @@ int main(void)
         ADC2_MonitorDisplay(&monitor_data);
       }
     }
-
-    TFT_ShowString(0, 60, (const uint8_t *)"KP:", BLACK, WHITE, 12, 0);
-    TFT_ShowFloatNum(18, 60, current_kp, 1, 2, BLACK, WHITE, 12);
-    TFT_ShowString(48, 60, (const uint8_t *)"UD:", BLACK, WHITE, 12, 0);
-    TFT_ShowFloatNum(66, 60, test_ud, 1, 2, BLACK, WHITE, 12);
-    TFT_ShowString(102, 60, (const uint8_t *)"UQ:", BLACK, WHITE, 12, 0);
-    TFT_ShowFloatNum(120, 60, test_uq, 1, 2, BLACK, WHITE, 12);
+    if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
+      while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
+      if (smo_button == 0) {
+        Led_ON();
+        smo_button = 1;
+      }else {
+        Led_OFF();
+        smo_button = 0;
+      }
+    }
+    uart_printf("%f, %f\r\n",current_angle,test_smo.theta_hat);
     // HAL_Delay(1);
   }
   /* USER CODE END 3 */

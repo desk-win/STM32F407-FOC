@@ -12,8 +12,10 @@ extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
 extern float test_uq,test_ud;
 
-/********速度kp值测试*******/
+/********外部申明值*******/
 extern float current_kp;
+extern volatile float current_angle;
+extern uint8_t smo_button;
 /**************************/
 typedef struct
 {

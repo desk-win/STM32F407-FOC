@@ -24,5 +24,6 @@ float Filter_Speed(float speed);
 void AS5600_GetElectricalRadAngle(float *angle_rad);
 // 总线死锁恢复
 HAL_StatusTypeDef AS5600_BusRecover(void);
+float AS5600_WrapRadAngle(float angle);
 
 #endif

@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "tft.h"
+#include "foc_smo.h"
 
 
 #define SQRT3       1.7320508f
@@ -319,6 +320,9 @@ float FOC_SpeedSetp(float measure_speed, float target_speed){
     return speed;
 }
 
+/*******************无感滑模开关******************/
+uint8_t smo_button = 0;
+/************************************************/
 volatile uint8_t buffer_full = 0;
 float test_uq = 0.0f,test_ud = 0.0f;
 // 电流环
@@ -338,6 +342,15 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
 
+    /****************************无感滑模观测器**************************/
+
+    static float per_ua = 0,per_ub = 0;
+    SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
+    if (smo_button) {
+        theta = test_smo.theta_hat;
+    }
+    /*******************************************************************/
+
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
    
@@ -348,6 +361,8 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     test_uq = u_q;
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
+    per_ua = u_alpha;
+    per_ub = u_beta;
     /* 6. SVPWM 计算三相占空比 */
     FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
     /* 7. 将占空比写入 TIM1 三路比较寄存器 */
@@ -456,15 +471,15 @@ void Loop_AngleRead(void){
     }
     
      // 测试，记录
-    if (buffer_full == 1) {
-        if (Usart_RingWriteFloat(loop_angle) == 0) {
-            buffer_full = 2;
-        }
-    }
+    // if (buffer_full == 1) {
+    //     if (Usart_RingWriteFloat(loop_angle) == 0) {
+    //         buffer_full = 2;
+    //     }
+    // }
     
 }
 
-float position_target = 1.0, iq_target, speed_target;
+float position_target, iq_target, speed_target = 60.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
@@ -474,12 +489,10 @@ void FOC_Run(void)
     }
     speed_fqe_count++;
     position_fqe_count++;
-
-    FocPidPosition.pid_ki = current_kp;
-    if (position_fqe_count >= 25) {
-        position_fqe_count = 0;
-        speed_target = FOC_PositionStep(loop_angle, position_target);
-    }
+    // if (position_fqe_count >= 25) {
+    //     position_fqe_count = 0;
+    //     speed_target = FOC_PositionStep(loop_angle, position_target);
+    // }
     if (speed_fqe_count >= 5) {
         speed_fqe_count = 0;
         loop_speed = Filter_Speed(loop_speed);

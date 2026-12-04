@@ -27,7 +27,7 @@ static volatile float as5600_electrical_rad;
 static volatile uint8_t as5600_i2c_busy;
 
 /* 将角度归一化到 [0, 2*pi) */
-static float AS5600_WrapRadAngle(float angle)
+float AS5600_WrapRadAngle(float angle)
 {
     angle = fmodf(angle, TWO_PI);
     if (angle < 0.0f) angle += TWO_PI;

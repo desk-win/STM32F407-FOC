@@ -71,6 +71,8 @@ void Error_Handler(void);
 #define TFT_CS_GPIO_Port GPIOA
 #define CSENSE_Pin GPIO_PIN_4
 #define CSENSE_GPIO_Port GPIOC
+#define LED_Pin GPIO_PIN_10
+#define LED_GPIO_Port GPIOE
 #define MOTOR_GATE_Pin GPIO_PIN_12
 #define MOTOR_GATE_GPIO_Port GPIOB
 #define TFT_DC_Pin GPIO_PIN_6
