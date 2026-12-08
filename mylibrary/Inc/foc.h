@@ -5,17 +5,22 @@
 #include <stdint.h>
 
 extern volatile float loop_angle;
-
-
+extern volatile float current_angle;
+extern volatile float loop_speed;
 extern volatile uint8_t buffer_full;
 extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
-extern float test_uq,test_ud;
+extern uint8_t foc_button;
 
+extern float FocElectricalOffset;
 /********外部申明值*******/
 extern float current_kp;
-extern volatile float current_angle;
+
 extern uint8_t smo_button;
+// 测试打印的iq、id
+extern float test_iq,test_id;
+// 测试打印三相电流
+extern float test_ia,test_ib ,test_ic,test_err;
 /**************************/
 typedef struct
 {
@@ -38,10 +43,10 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts,
 void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
                float *duty_a, float *duty_b, float *duty_c);
 
+void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c);
 
 
-
-
+void Dump_EncErr(void);
 
 void FOC_Init(float bus_voltage);
 void FOC_SetBusVoltage(float bus_voltage);

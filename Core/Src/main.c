@@ -22,6 +22,7 @@
 #include "can.h"
 #include "i2c.h"
 #include "spi.h"
+#include "stm32f4xx_hal.h"
 #include "stm32f4xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
@@ -145,50 +146,48 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-    uint32_t temp_count = 0, last_temp_count = 0;
+  uint32_t temp_count = 0, last_temp_count = 0;
+  // Current_Data_t current;
+  
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    
-    // switch (buffer_full) {
-    //   case 0:
-    //   buffer_full = 1;
-    //   break;
-    //   case 2:
-    //   Usart_RingPrintFloats(512);
-    //   buffer_full = 1;
-    //   break;
-    // }
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      current_kp += 0.01f;
+      FocElectricalOffset += 0.001f;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      current_kp -= 0.01f;
+      FocElectricalOffset -= 0.001f;
       last_temp_count = temp_count;
     }
-    
-    if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
-      last_monitor_tick = HAL_GetTick();
-      if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
-        FOC_SetBusVoltage(monitor_data.bus_voltage);
-        ADC2_MonitorDisplay(&monitor_data);
-      }
-    }
-    if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
-      while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
-      if (smo_button == 0) {
-        Led_ON();
-        smo_button = 1;
-      }else {
-        Led_OFF();
-        smo_button = 0;
-      }
-    }
-    uart_printf("%f, %f\r\n",current_angle,test_smo.theta_hat);
+    // if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
+    //   last_monitor_tick = HAL_GetTick();
+    //   if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
+    //     FOC_SetBusVoltage(monitor_data.bus_voltage);
+    //     ADC2_MonitorDisplay(&monitor_data);
+    //   }
+    // }
+    // if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
+    //   while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
+    //   if (smo_button == 0) {
+    //     Led_ON();
+    //     smo_button = 1;
+    //   }else {
+    //     Led_OFF();
+    //     smo_button = 0;
+    //   }
+    // }
+    // uart_printf("%f, %f\r\n",current_angle,test_smo.theta_hat);
+    // if (Current_Read(&current) != HAL_OK) {
+    //     uart_printf("read current fail\r\n");
+    // }
+    // test_ia = current.current_a;
+    // test_ib = current.current_b;
+    // test_ic = current.current_c;
+    uart_printf("%f, %f, %f\r\n",test_ia,test_ib,test_ic);
     // HAL_Delay(1);
   }
   /* USER CODE END 3 */

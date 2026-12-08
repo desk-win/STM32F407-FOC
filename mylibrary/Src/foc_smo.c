@@ -9,7 +9,7 @@ void Smo_Init(SMO_t *s){
     s->kp = 100.0f;
     s->ki = 2000.0f;
     s->Ts = 4e-5f;
-    s->Ls = 0.0036f;
+    s->Ls = 0.0008f;
     s->lpf_alpha = 0.9f;
     s->R = 3.5f;
     s->delta = 1.0f;
@@ -43,7 +43,7 @@ void SMO_Update(SMO_t *s, float ia, float ib, float ua, float ub)
 
     // PLL：Eα=-K sinθ, Eβ=K cosθ
     //    err = -Eα·cosθ̂ - Eβ·sinθ̂ = K·sin(θ-θ̂)
-    float err = -s->Ea * cosf(s->theta_hat) - s->Eb * sinf(s->theta_hat);
+    float err = -s->Ea * cosf(s->theta_hat) - s->Eb * sinf(s->theta_hat);  // 鉴相器
     // 建议除以 |E| 做归一化，使 PLL 带宽不随转速变化
     s->pll_int  += s->ki * err * s->Ts;             // 积分项
     s->omega_hat = s->kp * err + s->pll_int;      // 估计电角速度，当稳态时，此时err=0，角速度由积分项记住

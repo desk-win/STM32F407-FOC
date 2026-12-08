@@ -24,6 +24,16 @@
 #define FOC_BUS_VOLTAGE_MIN      1.0f
 #define FOC_BUS_VOLTAGE_MAX      100.0f
 
+#define BLDC_LQ     0.0008f         // Lq
+#define BLDC_LD     0.0008f         // Ld
+#define BLDC_PSI_F  0.0036f         // 磁链
+
+
+volatile float current_angle = 0.0f;        // 电角度
+volatile float loop_angle = 0.0f;           // 多圈机械角度
+volatile float loop_speed = 0.0f;           // 用机械角度计算得到
+uint16_t raw_angle = 0;
+uint8_t foc_button = 1;
 /**
 *   @brief 对输入变量进行克拉克变换
 *
@@ -228,7 +238,7 @@ static PID_Control_t FocPidD;
 static PID_Control_t FocPidQ;
 static PID_Control_t FocPidPosition;
 static PID_Control_t FocPidSpeed;
-static float FocElectricalOffset;
+float FocElectricalOffset;
 static uint8_t FocReady;
 static volatile float FocBusVoltage = FOC_BUS_VOLTAGE_DEFAULT;
 static float loop_speed_last_angle;
@@ -295,7 +305,7 @@ void FOC_SpeedPID(PID_Control_t *pid){
 }
 
 
-static void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
+void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c)
 {
     uint32_t period = __HAL_TIM_GET_AUTORELOAD(&htim1);
     float arr = (float)period;
@@ -320,17 +330,28 @@ float FOC_SpeedSetp(float measure_speed, float target_speed){
     return speed;
 }
 
+/*********************这是一段测试代码*******************/
+#define LUT_N 64                       // 把一圈机械角分成 64 份（每份 5.6°）
+static float s_sin[LUT_N], s_cos[LUT_N];   // 每个格子里累加 sin(err)、cos(err)
+static uint32_t cnt[LUT_N];                // 每个格子累加了多少次
+/*******************************************************/
+
+
 /*******************无感滑模开关******************/
 uint8_t smo_button = 0;
 /************************************************/
 volatile uint8_t buffer_full = 0;
-float test_uq = 0.0f,test_ud = 0.0f;
+
+float test_iq = 0,test_id = 0;
+float test_ia = 0,test_ib = 0,test_ic = 0;
+// 测试err
+float test_err = 0;
 // 电流环
 static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_target)
 {
     Current_Data_t current;
     float i_alpha, i_beta, i_q, i_d;
-    float u_q, u_d, u_alpha, u_beta;
+    float uq_pi, ud_pi, uq_f, ud_f, u_alpha, u_beta;
     float duty_a, duty_b, duty_c;
     float bus_voltage = FocBusVoltage;
 
@@ -338,12 +359,13 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     if (Current_Read(&current) != HAL_OK) {
         uart_printf("read current fail\r\n");
     }
-
+    test_ia = current.current_a;
+    test_ib = current.current_b;
+    test_ic = current.current_c;
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
-
+    
     /****************************无感滑模观测器**************************/
-
     static float per_ua = 0,per_ub = 0;
     SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
     if (smo_button) {
@@ -353,12 +375,21 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
 
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-   
+    test_iq = i_q;
+    test_id = i_d;
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
-    u_d = PID_Update(&FocPidD, i_d, id_target);
-    u_q = PID_Update(&FocPidQ, i_q, iq_target);
-    test_ud = u_d;
-    test_uq = u_q;
+    ud_pi = PID_Update(&FocPidD, i_d, id_target);
+    uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
+    /*************************dq轴解耦和反电动势前馈************************/
+    ud_f = (float)(-current_angle*BLDC_LQ*i_q);
+    uq_f = (float)(current_angle*BLDC_LD*i_d + current_angle*BLDC_PSI_F);
+    float u_d = ud_pi + ud_f;
+    float u_q = uq_pi + uq_f;
+    if (u_d > 5.0f) u_d = 5.0f;
+    if (u_d < -5.0f) u_d = -5.0f;
+    if (u_q > 5.0f) u_q = 5.0f;
+    if (u_q < -5.0f) u_q = -5.0f;
+    /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     per_ua = u_alpha;
@@ -433,18 +464,38 @@ void FOC_Init(float bus_voltage)
     AS5600_ReadMechanicalElectricalAngles(NULL, NULL, &FocElectricalOffset);
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
-    FocElectricalOffset = 0.85f;
+    FocElectricalOffset = 1.06f;
     FocReady = 1U;
 }
 
+// 编码器角度修正表
+static const float enc_lut[LUT_N] = {
+    -0.1994f, -0.2097f, -0.2114f, -0.2027f, -0.1809f, -0.1474f, -0.1147f, -0.0755f,
+    -0.0243f,  0.0417f,  0.1066f,  0.1677f,  0.2293f,  0.2996f,  0.3701f,  0.4408f,
+     0.4822f,  0.4996f,  0.5106f,  0.5155f,  0.4895f,  0.4187f,  0.3143f,  0.1904f,
+     0.0544f, -0.1114f, -0.2741f, -0.4037f, -0.5095f, -0.6006f, -0.6669f, -0.7092f,
+    -0.7226f, -0.7181f, -0.6975f, -0.6610f, -0.6034f, -0.5422f, -0.4777f, -0.3948f,
+    -0.3034f, -0.2114f, -0.1207f, -0.0316f,  0.0628f,  0.1673f,  0.2666f,  0.3562f,
+     0.4221f,  0.4640f,  0.5084f,  0.5480f,  0.5600f,  0.5311f,  0.4733f,  0.4009f,
+     0.3239f,  0.2247f,  0.1160f,  0.0260f, -0.0374f, -0.0960f, -0.1435f, -0.1795f };
+
+static float Enc_Corr(uint16_t raw)      // 返回电角度修正量(rad)
+{
+    float pos = (float)raw * (LUT_N / 4096.0f) - 0.5f;   // 格子中心在 i+0.5
+    if (pos < 0.0f) pos += LUT_N;
+    uint32_t i0 = (uint32_t)pos;
+    float f = pos - (float)i0;
+    uint32_t i1 = (i0 + 1U) % LUT_N;
+    return enc_lut[i0] + f * (enc_lut[i1] - enc_lut[i0]);
+}
 // 放在定时器里面200us读取一次角度
-volatile float current_angle = 0.0f;        // 电角度
-volatile float loop_angle = 0.0f;           // 多圈机械角度
-volatile float loop_speed = 0.0f;           // 用机械角度计算得到
-uint16_t raw_angle = 0;
+
 void Loop_AngleRead(void){
-    AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &current_angle);
-    current_angle = FOC_WrapAngle(current_angle-FocElectricalOffset);
+    float elec;
+    AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &elec);
+    float corr = Enc_Corr(raw_angle);
+    loop_angle -= corr / 7.0f;                               // 机械角误差 = 电角度误差 / 极对数
+    current_angle = FOC_WrapAngle(elec - FocElectricalOffset - corr);
 
     uint32_t now_us = Get_DWTTime();
     if (loop_speed_initialized == 0U) {
@@ -470,16 +521,34 @@ void Loop_AngleRead(void){
         loop_speed = 0.0f;
     }
     
-     // 测试，记录
-    // if (buffer_full == 1) {
-    //     if (Usart_RingWriteFloat(loop_angle) == 0) {
-    //         buffer_full = 2;
-    //     }
-    // }
-    
 }
 
-float position_target, iq_target, speed_target = 60.0f;
+/*************************这个也是测试代码***********************/
+void Dump_EncErr(void)
+{
+    float ms = 0, mc = 0;
+
+    // 先算整体平均误差（这是静态偏置 + 负载滞后）
+    for (int i = 0; i < LUT_N; i++) { ms += s_sin[i]; mc += s_cos[i]; }
+    float mean = atan2f(ms, mc);
+
+    uart_printf("mean_deg=%.2f\r\n", mean * 57.2958f);
+
+    for (int i = 0; i < LUT_N; i++) {
+        if (cnt[i] == 0) { uart_printf("%d: empty\r\n", i); continue; }
+        float err_i = atan2f(s_sin[i], s_cos[i]);
+        float d = err_i - mean;                       // 相对平均值的偏差
+        if (d >  3.14159f) d -= 6.28318f;
+        if (d < -3.14159f) d += 6.28318f;
+        float r = sqrtf(s_sin[i]*s_sin[i] + s_cos[i]*s_cos[i]) / cnt[i];
+        uart_printf("%d: dev_deg=%.2f  r=%.3f  n=%lu\r\n",
+                    i, d * 57.2958f, r, (unsigned long)cnt[i]);
+    }
+}
+/**************************************************************/
+
+
+float position_target, iq_target, speed_target = 20.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
@@ -489,18 +558,18 @@ void FOC_Run(void)
     }
     speed_fqe_count++;
     position_fqe_count++;
-    // if (position_fqe_count >= 25) {
-    //     position_fqe_count = 0;
-    //     speed_target = FOC_PositionStep(loop_angle, position_target);
-    // }
-    if (speed_fqe_count >= 5) {
-        speed_fqe_count = 0;
-        loop_speed = Filter_Speed(loop_speed);
-        iq_target = FOC_SpeedSetp(loop_speed, speed_target);
+    if (foc_button == 1) {
+        // if (position_fqe_count >= 25) {
+        //     position_fqe_count = 0;
+        //     speed_target = FOC_PositionStep(loop_angle, position_target);
+        // }
+        if (speed_fqe_count >= 5) {
+            speed_fqe_count = 0;
+            loop_speed = Filter_Speed(loop_speed);
+            iq_target = FOC_SpeedSetp(loop_speed, speed_target);
+        }
+        FOC_CurrentStep(current_angle, 0.0f, iq_target);   
     }
-
-    FOC_CurrentStep(current_angle, 0.0f, iq_target);
-    
 }
 
 /***************************/
