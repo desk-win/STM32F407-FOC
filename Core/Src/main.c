@@ -41,6 +41,7 @@
 #include <stdint.h>
 #include "led.h"
 #include "foc_smo.h"
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -148,7 +149,16 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   uint32_t temp_count = 0, last_temp_count = 0;
   // Current_Data_t current;
-  
+  Calib_Start();
+  while (cal_state != CAL_DONE) { }          // 约 6 s
+  int valid = (cal_r_f > 0.95f) && (cal_r_r > 0.95f) &&
+            (fabsf(cal_gamma) < 1.2f);          // 滞后角 < 约 70°,否则怀疑没锁住
+  uart_printf(valid ? "OK " : "INVALID ");
+  uart_printf("f=%.2f r=%.3f | r=%.2f r=%.3f | gamma=%.2f delta=%.2f | new_offset=%.4f\r\n",
+              cal_err_f * 57.2958f, cal_r_f,
+              cal_err_r * 57.2958f, cal_r_r,
+              cal_gamma * 57.2958f, cal_delta * 57.2958f, cal_result);
+  cal_state = CAL_OFF;
   while (1)
   {
     /* USER CODE END WHILE */
@@ -187,7 +197,7 @@ int main(void)
     // test_ia = current.current_a;
     // test_ib = current.current_b;
     // test_ic = current.current_c;
-    uart_printf("%f, %f, %f\r\n",test_ia,test_ib,test_ic);
+    // uart_printf("%f, %f, %f\r\n",test_ia,test_ib,test_ic);
     // HAL_Delay(1);
   }
   /* USER CODE END 3 */

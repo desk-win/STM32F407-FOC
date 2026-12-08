@@ -22,6 +22,19 @@ extern float test_iq,test_id;
 // 测试打印三相电流
 extern float test_ia,test_ib ,test_ic,test_err;
 /**************************/
+typedef enum {
+    CAL_OFF = 0, 
+    CAL_HOLD, 
+    CAL_ACCEL, 
+    CAL_MEAS, 
+    CAL_DONE
+} cal_state_t;
+
+extern volatile cal_state_t cal_state;
+extern float cal_err_f, cal_err_r;
+extern float cal_r_f, cal_r_r;
+extern float cal_gamma, cal_delta, cal_result;
+
 typedef struct
 {
     uint8_t sector;
@@ -47,6 +60,7 @@ void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c);
 
 
 void Dump_EncErr(void);
+void Calib_Start(void);
 
 void FOC_Init(float bus_voltage);
 void FOC_SetBusVoltage(float bus_voltage);

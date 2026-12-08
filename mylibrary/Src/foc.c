@@ -28,7 +28,6 @@
 #define BLDC_LD     0.0008f         // Ld
 #define BLDC_PSI_F  0.0036f         // 磁链
 
-
 volatile float current_angle = 0.0f;        // 电角度
 volatile float loop_angle = 0.0f;           // 多圈机械角度
 volatile float loop_speed = 0.0f;           // 用机械角度计算得到
@@ -214,6 +213,8 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
             break;
     }
 }
+
+
 
 
 /***************************/
@@ -464,7 +465,7 @@ void FOC_Init(float bus_voltage)
     AS5600_ReadMechanicalElectricalAngles(NULL, NULL, &FocElectricalOffset);
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
-    FocElectricalOffset = 1.06f;
+    FocElectricalOffset = 1.3770f;
     FocReady = 1U;
 }
 
@@ -488,8 +489,103 @@ static float Enc_Corr(uint16_t raw)      // 返回电角度修正量(rad)
     uint32_t i1 = (i0 + 1U) % LUT_N;
     return enc_lut[i0] + f * (enc_lut[i1] - enc_lut[i0]);
 }
-// 放在定时器里面200us读取一次角度
 
+/************************找零电角度偏置************************/
+#define CAL_U_V       0.6f        // 开环电压
+#define CAL_STEP_RAD  0.0056f     // 每次中断电角度增量(约 140 rad/s 电角速度),沿用你之前测试的值
+#define CAL_HOLD_N    25000U      // 锁定 1 s(25 kHz)
+#define CAL_ACCEL_N   25000U      // 加速 1 s
+#define CAL_REVS      3           // 每个方向测几圈机械角
+#define CAL_PP        7           // 极对数
+
+volatile cal_state_t cal_state = CAL_OFF;
+static int8_t   cal_dir;                 // +1 正转,-1 反转
+static uint8_t  cal_pass;                // 0 正转,1 反转
+static uint32_t cal_cnt, cal_n;
+static float    cal_theta;               // 命令电角度
+static float    cal_travel;              // 测量阶段已走过的电角度
+static float    cal_S, cal_C;
+float cal_err_f, cal_err_r;              // 两个方向的平均误差(rad)
+float cal_r_f, cal_r_r;                  // 两个方向的锁定度,应 > 0.95
+float cal_gamma, cal_delta, cal_result;  // 滞后角、偏置误差、建议的新偏置(rad)
+
+void Calib_Start(void){
+    cal_theta = 0.0f;
+    cal_pass  = 0U;
+    cal_dir   = +1;
+    cal_cnt   = 0U;
+    cal_state = CAL_HOLD;
+}
+
+static void Calib_Step(void)
+{
+    float u_alpha, u_beta, da, db, dc;
+    float step = 0.0f;
+
+    if (cal_state == CAL_DONE) {          // 结束,输出保持 50%
+        FOC_ApplyDuty(0.5f, 0.5f, 0.5f);
+        return;
+    }
+
+    switch (cal_state) {
+    case CAL_HOLD:                        // 先把转子锁住,等它停稳
+        if (++cal_cnt >= CAL_HOLD_N) { cal_cnt = 0U; cal_state = CAL_ACCEL; }
+        break;
+
+    case CAL_ACCEL:                       // 线性加速,避免失步
+        step = CAL_STEP_RAD * (float)cal_cnt / (float)CAL_ACCEL_N;
+        if (++cal_cnt >= CAL_ACCEL_N) {
+            cal_cnt = 0U; cal_n = 0U; cal_travel = 0.0f; cal_S = 0.0f; cal_C = 0.0f;
+            cal_state = CAL_MEAS;
+        }
+        break;
+
+    case CAL_MEAS: {
+        float err = current_angle - cal_theta;   // current_angle 已含 LUT 修正和当前偏置
+        cal_S += sinf(err);
+        cal_C += cosf(err);
+        cal_n++;
+        step = CAL_STEP_RAD;
+        cal_travel += step;
+
+        if (cal_travel >= (float)CAL_REVS * CAL_PP * FOC_TWO_PI) {
+            float e = atan2f(cal_S, cal_C);
+            float r = sqrtf(cal_S * cal_S + cal_C * cal_C) / (float)cal_n;
+            if (cal_pass == 0U) {
+                cal_err_f = e;  cal_r_f = r;
+                cal_pass = 1U;  cal_dir = -1;           // 切到反转,先锁定
+                cal_cnt = 0U;   cal_state = CAL_HOLD;
+            } else {
+                cal_err_r = e;  cal_r_r = r;
+
+                /* Δ = 两个方向 err 的圆周平均,不依赖回绕方向 */
+                float s = sinf(cal_err_f) + sinf(cal_err_r);
+                float c = cosf(cal_err_f) + cosf(cal_err_r);
+                cal_delta = atan2f(s, c);                       // ±π
+
+                /* δ = 滞后角 = (err_r - err_f)/2,先回绕到 ±π */
+                float g = cal_err_r - cal_err_f;
+                g = atan2f(sinf(g), cosf(g));
+                cal_gamma = 0.5f * g;
+
+                cal_result = FOC_WrapAngle(FocElectricalOffset + cal_delta);
+                cal_state = CAL_DONE;
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
+    cal_theta = FOC_WrapAngle(cal_theta + (float)cal_dir * step);
+    FOC_RePark(0.0f, (float)cal_dir * CAL_U_V, cal_theta, &u_alpha, &u_beta);   // 反转时 Uq 取负
+    FOC_SVPWM(u_alpha, u_beta, FocBusVoltage, &da, &db, &dc);
+    FOC_ApplyDuty(da, db, dc);
+}
+/*************************************************************/
+
+// 放在定时器里面200us读取一次角度
 void Loop_AngleRead(void){
     float elec;
     AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &elec);
@@ -551,6 +647,10 @@ void Dump_EncErr(void)
 float position_target, iq_target, speed_target = 20.0f;
 void FOC_Run(void)
 {
+    if (cal_state != CAL_OFF) {
+        Calib_Step();
+        return;
+    }
     static uint8_t speed_fqe_count = 0;
     static uint8_t position_fqe_count = 0;
     if (FocReady == 0U) {
