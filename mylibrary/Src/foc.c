@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include "tft.h"
 #include "foc_smo.h"
-
+#include "foc_ekf.h"
 
 #define SQRT3       1.7320508f
 #define SQRT3OF3    0.577350f
@@ -338,8 +338,11 @@ static uint32_t cnt[LUT_N];                // 每个格子累加了多少次
 /*******************************************************/
 
 
-/*******************无感滑模开关******************/
+/*******************无感SMO开关******************/
 uint8_t smo_button = 0;
+/************************************************/
+/*******************无感EKF开关******************/
+uint8_t ekf_button = 0;
 /************************************************/
 volatile uint8_t buffer_full = 0;
 
@@ -366,14 +369,19 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
     
-    /****************************无感滑模观测器**************************/
+    /****************************无感SMO观测器**************************/
     static float per_ua = 0,per_ub = 0;
     SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
     if (smo_button) {
         theta = test_smo.theta_hat;
     }
     /*******************************************************************/
-
+    /*****************************无感EKF观测器**************************/
+    EKF_Step(&test_ekf, per_ua, per_ub, i_alpha, i_beta);
+    if (ekf_button) {
+        theta = test_ekf.x[3];
+    }
+    /*******************************************************************/
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
     test_iq = i_q;
@@ -644,13 +652,13 @@ void Dump_EncErr(void)
 /**************************************************************/
 
 
-float position_target, iq_target, speed_target = 20.0f;
+float position_target, iq_target, speed_target = 40.0f;
 void FOC_Run(void)
 {
-    if (cal_state != CAL_OFF) {
-        Calib_Step();
-        return;
-    }
+    // if (cal_state != CAL_OFF) {
+    //     Calib_Step();
+    //     return;
+    // }
     static uint8_t speed_fqe_count = 0;
     static uint8_t position_fqe_count = 0;
     if (FocReady == 0U) {

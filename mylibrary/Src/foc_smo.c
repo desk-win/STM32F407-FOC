@@ -10,7 +10,7 @@ void Smo_Init(SMO_t *s){
     s->ki = 2000.0f;
     s->Ts = 4e-5f;
     s->Ls = 0.0008f;
-    s->lpf_alpha = 0.9f;
+    s->lpf_alpha = 0.9f;        // 滤波器系数
     s->R = 3.5f;
     s->delta = 1.0f;
 }

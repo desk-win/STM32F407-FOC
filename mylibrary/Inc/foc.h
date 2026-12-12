@@ -17,6 +17,7 @@ extern float FocElectricalOffset;
 extern float current_kp;
 
 extern uint8_t smo_button;
+extern uint8_t ekf_button;
 // 测试打印的iq、id
 extern float test_iq,test_id;
 // 测试打印三相电流

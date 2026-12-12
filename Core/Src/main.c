@@ -41,6 +41,7 @@
 #include <stdint.h>
 #include "led.h"
 #include "foc_smo.h"
+#include "foc_ekf.h"
 #include <math.h>
 /* USER CODE END Includes */
 
@@ -142,23 +143,26 @@ int main(void)
   /* 启动 PWM、初始化电流 PI，并自动完成一次电角度对齐 */
   FOC_Init(initial_bus_voltage);
   HAL_TIM_Base_Start_IT(&htim2);
+  // 无感SMO
   Smo_Init(&test_smo);
+  // 无感EKF
+  EKF_Init(&test_ekf);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   uint32_t temp_count = 0, last_temp_count = 0;
   // Current_Data_t current;
-  Calib_Start();
-  while (cal_state != CAL_DONE) { }          // 约 6 s
-  int valid = (cal_r_f > 0.95f) && (cal_r_r > 0.95f) &&
-            (fabsf(cal_gamma) < 1.2f);          // 滞后角 < 约 70°,否则怀疑没锁住
-  uart_printf(valid ? "OK " : "INVALID ");
-  uart_printf("f=%.2f r=%.3f | r=%.2f r=%.3f | gamma=%.2f delta=%.2f | new_offset=%.4f\r\n",
-              cal_err_f * 57.2958f, cal_r_f,
-              cal_err_r * 57.2958f, cal_r_r,
-              cal_gamma * 57.2958f, cal_delta * 57.2958f, cal_result);
-  cal_state = CAL_OFF;
+  // Calib_Start();
+  // while (cal_state != CAL_DONE) { }          // 约 6 s
+  // int valid = (cal_r_f > 0.95f) && (cal_r_r > 0.95f) &&
+  //           (fabsf(cal_gamma) < 1.2f);          // 滞后角 < 约 70°,否则怀疑没锁住
+  // uart_printf(valid ? "OK " : "INVALID ");
+  // uart_printf("f=%.2f r=%.3f | r=%.2f r=%.3f | gamma=%.2f delta=%.2f | new_offset=%.4f\r\n",
+  //             cal_err_f * 57.2958f, cal_r_f,
+  //             cal_err_r * 57.2958f, cal_r_r,
+  //             cal_gamma * 57.2958f, cal_delta * 57.2958f, cal_result);
+  // cal_state = CAL_OFF;
   while (1)
   {
     /* USER CODE END WHILE */
@@ -180,25 +184,18 @@ int main(void)
     //     ADC2_MonitorDisplay(&monitor_data);
     //   }
     // }
-    // if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
-    //   while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
-    //   if (smo_button == 0) {
-    //     Led_ON();
-    //     smo_button = 1;
-    //   }else {
-    //     Led_OFF();
-    //     smo_button = 0;
-    //   }
-    // }
-    // uart_printf("%f, %f\r\n",current_angle,test_smo.theta_hat);
-    // if (Current_Read(&current) != HAL_OK) {
-    //     uart_printf("read current fail\r\n");
-    // }
-    // test_ia = current.current_a;
-    // test_ib = current.current_b;
-    // test_ic = current.current_c;
-    // uart_printf("%f, %f, %f\r\n",test_ia,test_ib,test_ic);
-    // HAL_Delay(1);
+    if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
+      while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
+      if (ekf_button == 0) {
+        Led_ON();
+        ekf_button = 1;
+      }else {
+        Led_OFF();
+        ekf_button = 0;
+      }
+    }
+    uart_printf("%f, %f\r\n",current_angle,test_ekf.x[3]);
+    HAL_Delay(1);
   }
   /* USER CODE END 3 */
 }
