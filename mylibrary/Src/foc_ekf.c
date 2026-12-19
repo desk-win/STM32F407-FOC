@@ -107,14 +107,18 @@ void EKF_Step(EKF_t *e, float u_a, float u_b, float i_a, float i_b)
     /* ---------- 5. 最优估计 x̂ = x̂⁻ + K (z - H x̂⁻) ---------- */
     float r0 = i_a - xp[0];            // 残差 (新息)
     float r1 = i_b - xp[1];
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++){
         e->x[i] = xp[i] + K[i][0]*r0 + K[i][1]*r1;
+    }
     if (e->x[3] >= TWO_PI) e->x[3] -= TWO_PI;
     if (e->x[3] <  0.0f)   e->x[3] += TWO_PI;
 
     /* ---------- 6. 更新协方差 P = (I - K H) P⁻ ----------
        K·H 只有前两列非零，所以 (I-KH)P⁻ = P⁻ - K · (P⁻ 的前两行) */
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++){
+        for (int j = 0; j < 4; j++){
             e->P[i][j] = Pm[i][j] - K[i][0]*Pm[0][j] - K[i][1]*Pm[1][j];
+        } 
+    }
+
 }

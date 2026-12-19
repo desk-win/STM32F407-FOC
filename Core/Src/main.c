@@ -43,6 +43,7 @@
 #include "foc_smo.h"
 #include "foc_ekf.h"
 #include <math.h>
+#include "mtpa_v.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -116,6 +117,7 @@ int main(void)
   MX_USART3_UART_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  MTPA_Init();
   ADC2_MonitorData_t monitor_data = {0};
   uint32_t last_monitor_tick = 0U;
   float initial_bus_voltage = 12.0f;
@@ -171,10 +173,10 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      FocElectricalOffset += 0.001f;
+      speed_target += 1;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      FocElectricalOffset -= 0.001f;
+      speed_target -= 1;
       last_temp_count = temp_count;
     }
     // if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
@@ -184,17 +186,17 @@ int main(void)
     //     ADC2_MonitorDisplay(&monitor_data);
     //   }
     // }
-    if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
-      while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
-      if (ekf_button == 0) {
-        Led_ON();
-        ekf_button = 1;
-      }else {
-        Led_OFF();
-        ekf_button = 0;
-      }
-    }
-    uart_printf("%f, %f\r\n",current_angle,test_ekf.x[3]);
+    // if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
+    //   while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
+    //   if (ekf_button == 0) {
+    //     Led_ON();
+    //     ekf_button = 1;
+    //   }else {
+    //     Led_OFF();
+    //     ekf_button = 0;
+    //   }
+    // }
+    uart_printf("%f, %f\r\n",speed_target,loop_speed);
     HAL_Delay(1);
   }
   /* USER CODE END 3 */

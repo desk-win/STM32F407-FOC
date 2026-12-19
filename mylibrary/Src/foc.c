@@ -15,6 +15,9 @@
 #include "tft.h"
 #include "foc_smo.h"
 #include "foc_ekf.h"
+#include "mtpa_v.h"
+
+
 
 #define SQRT3       1.7320508f
 #define SQRT3OF3    0.577350f
@@ -23,10 +26,6 @@
 #define FOC_BUS_VOLTAGE_DEFAULT 12.0f
 #define FOC_BUS_VOLTAGE_MIN      1.0f
 #define FOC_BUS_VOLTAGE_MAX      100.0f
-
-#define BLDC_LQ     0.0008f         // Lq
-#define BLDC_LD     0.0008f         // Ld
-#define BLDC_PSI_F  0.0036f         // 磁链
 
 volatile float current_angle = 0.0f;        // 电角度
 volatile float loop_angle = 0.0f;           // 多圈机械角度
@@ -266,8 +265,8 @@ void FOC_IqPID(PID_Control_t *pid)
     pid->pid_kp = 1.7f;
     pid->pid_ki = 0.008f;
     pid->pid_kd = 0.0f;
-    pid->output_max = 5.0f;
-    pid->output_min = -5.0f;
+    pid->output_max = 7.0f;
+    pid->output_min = -7.0f;
 }
 // 电流Id PID
 void FOC_IdPID(PID_Control_t *pid)
@@ -278,8 +277,8 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->pid_kp = 1.7f;
     pid->pid_ki = 0.008f;
     pid->pid_kd = 0.0f;
-    pid->output_max = 5.0f;
-    pid->output_min = -5.0f;
+    pid->output_max = 7.0f;
+    pid->output_min = -7.0f;
 }
 
 // 位置PID
@@ -301,8 +300,8 @@ void FOC_SpeedPID(PID_Control_t *pid){
     pid->pid_kp = 0.12f;
     pid->pid_ki = 0.013f;
     pid->pid_kd = 0.0f;
-    pid->output_max = 5.0f;
-    pid->output_min = -5.0f;
+    pid->output_max = 10.0f;
+    pid->output_min = -10.0f;
 }
 
 
@@ -371,16 +370,16 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     
     /****************************无感SMO观测器**************************/
     static float per_ua = 0,per_ub = 0;
-    SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
-    if (smo_button) {
-        theta = test_smo.theta_hat;
-    }
+    // SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
+    // if (smo_button) {
+    //     theta = test_smo.theta_hat;
+    // }
     /*******************************************************************/
     /*****************************无感EKF观测器**************************/
-    EKF_Step(&test_ekf, per_ua, per_ub, i_alpha, i_beta);
-    if (ekf_button) {
-        theta = test_ekf.x[3];
-    }
+    // EKF_Step(&test_ekf, per_ua, per_ub, i_alpha, i_beta);
+    // if (ekf_button) {
+    //     theta = test_ekf.x[3];
+    // }
     /*******************************************************************/
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
@@ -651,6 +650,57 @@ void Dump_EncErr(void)
 }
 /**************************************************************/
 
+/*********************带弱磁控制的电流电压环*********************/
+uint8_t voltage_count = 0;
+HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq_target)
+{
+    Current_Data_t current;
+    float i_alpha, i_beta, i_q, i_d;
+    float uq_pi, ud_pi, uq_f, ud_f, u_alpha, u_beta;
+    float duty_a, duty_b, duty_c;
+    float bus_voltage = FocBusVoltage;
+    static float ud_prev = 0.0f, uq_prev = 0.0f;
+    /* 1. 读取三相电流，第三相由基尔霍夫电流定律得到 */
+    if (Current_Read(&current) != HAL_OK) {
+        uart_printf("read current fail\r\n");
+    }
+    test_ia = current.current_a;
+    test_ib = current.current_b;
+    test_ic = current.current_c;
+    /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
+    FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
+    /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
+    FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
+    voltage_count++;
+    float id_ref = 0.0f, iq_ref = 0.0f;
+    if (voltage_count >= 10) {
+        voltage_count=0;
+        fw_step(iq_target, 12.6f, ud_prev, uq_prev, &id_ref, &iq_ref);
+    }
+    /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
+    ud_pi = PID_Update(&FocPidD, i_d, id_ref);
+    uq_pi = PID_Update(&FocPidQ, i_q, iq_ref);
+    /*************************dq轴解耦和反电动势前馈************************/
+    float omega_e = loop_speed * AS5600_POLE_PAIRS;
+    ud_f = (float)(-omega_e*BLDC_LQ*i_q);
+    uq_f = (float)(omega_e*BLDC_LD*i_d + omega_e*BLDC_PSI_F);
+    float u_d = ud_pi + ud_f;
+    float u_q = uq_pi + uq_f;
+    float limit_ud,limit_uq;
+    voltage_limit(12.6f, u_d, u_q, &limit_ud, &limit_uq);
+    /*********************************************************************/
+    ud_prev = limit_ud;
+    uq_prev = limit_uq;
+    /* 5. 反帕克变换得到 alpha/beta 电压 */
+    FOC_RePark(limit_ud, limit_uq, theta, &u_alpha, &u_beta);
+
+    /* 6. SVPWM 计算三相占空比 */
+    FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
+    /* 7. 将占空比写入 TIM1 三路比较寄存器 */
+    FOC_ApplyDuty(duty_a, duty_b, duty_c);
+    return HAL_OK;
+}
+/**************************************************************/
 
 float position_target, iq_target, speed_target = 40.0f;
 void FOC_Run(void)
@@ -676,7 +726,7 @@ void FOC_Run(void)
             loop_speed = Filter_Speed(loop_speed);
             iq_target = FOC_SpeedSetp(loop_speed, speed_target);
         }
-        FOC_CurrentStep(current_angle, 0.0f, iq_target);   
+        FOC_CurrentVoltage_Step(current_angle, 0.0f, iq_target);   
     }
 }
 

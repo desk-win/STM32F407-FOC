@@ -4,9 +4,16 @@
 #include "stm32f4xx_hal.h"
 #include <stdint.h>
 
+
+#define BLDC_LQ     0.0008f         // Lq
+#define BLDC_LD     0.0008f         // Ld
+#define BLDC_PSI_F  0.0036f         // 磁链
+
+
 extern volatile float loop_angle;
 extern volatile float current_angle;
 extern volatile float loop_speed;
+extern float speed_target;
 extern volatile uint8_t buffer_full;
 extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
