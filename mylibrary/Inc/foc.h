@@ -18,7 +18,7 @@ extern volatile uint8_t buffer_full;
 extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
 extern uint8_t foc_button;
-
+extern float id_target;
 extern float FocElectricalOffset;
 /********外部申明值*******/
 extern float current_kp;
@@ -26,7 +26,7 @@ extern float current_kp;
 extern uint8_t smo_button;
 extern uint8_t ekf_button;
 // 测试打印的iq、id
-extern float test_iq,test_id;
+extern float test_uq,test_ud;
 // 测试打印三相电流
 extern float test_ia,test_ib ,test_ic,test_err;
 /**************************/

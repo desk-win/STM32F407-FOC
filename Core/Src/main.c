@@ -173,11 +173,14 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      speed_target += 1;
+      id_target += 0.1;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      speed_target -= 1;
+      id_target -= 0.1;
       last_temp_count = temp_count;
+    }
+    if (speed_target <= 160) {
+      speed_target++;
     }
     // if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
     //   last_monitor_tick = HAL_GetTick();
@@ -196,8 +199,8 @@ int main(void)
     //     ekf_button = 0;
     //   }
     // }
-    uart_printf("%f, %f\r\n",speed_target,loop_speed);
-    HAL_Delay(1);
+    uart_printf("%f, %f, %f\r\n",loop_speed,speed_target,id_target);
+    HAL_Delay(10);
   }
   /* USER CODE END 3 */
 }

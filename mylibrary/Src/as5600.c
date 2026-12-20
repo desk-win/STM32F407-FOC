@@ -8,6 +8,9 @@
 #include <stdint.h>
 
 #define AS5600_STATUS_REG       0x0BU
+#define AS5600_CONF_REG         0x07U
+#define AS5600_CONF_SF_MASK     0x0100U
+#define AS5600_CONF_SF_2X       0x0100U
 #define AS5600_I2C_TIMEOUT      1000U
 #define AS5600_ANGLE_COUNTS     4096.0f
 #define PI                      3.1415926f
@@ -94,6 +97,7 @@ float AS5600_RawToElectricalRad(uint16_t raw_angle)
 HAL_StatusTypeDef AS5600_Init(void)
 {
     uint8_t status;
+    uint8_t conf[2];
     uint16_t raw_angle;
     HAL_StatusTypeDef result;
 
@@ -107,6 +111,20 @@ HAL_StatusTypeDef AS5600_Init(void)
                             I2C_MEMADD_SIZE_8BIT,&status,1,AS5600_I2C_TIMEOUT);
     if(result!=HAL_OK){
         uart_printf("fail in 2\r\n");
+    }
+
+    result=HAL_I2C_Mem_Read(&hi2c1,AS5600_I2C_ADDRESS,AS5600_CONF_REG,
+                            I2C_MEMADD_SIZE_8BIT,conf,sizeof(conf),AS5600_I2C_TIMEOUT);
+    if(result==HAL_OK)
+    {
+        conf[0]=(uint8_t)((conf[0] & ~(AS5600_CONF_SF_MASK >> 8)) |
+                          (AS5600_CONF_SF_2X >> 8));
+        result=HAL_I2C_Mem_Write(&hi2c1,AS5600_I2C_ADDRESS,AS5600_CONF_REG,
+                                 I2C_MEMADD_SIZE_8BIT,conf,sizeof(conf),AS5600_I2C_TIMEOUT);
+    }
+    if(result!=HAL_OK){
+        uart_printf("fail in conf\r\n");
+        return result;
     }
 
     result=AS5600_ReadRawAngle(&raw_angle);

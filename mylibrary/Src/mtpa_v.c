@@ -9,14 +9,14 @@ void MTPA_Init(void){
     test_m.Ld = BLDC_LD;
     test_m.Lq = BLDC_LQ;
     test_m.psi_f = BLDC_PSI_F;
-    test_m.I_max = 10.0f;
-    test_m.id_demag_limit = -10.0f;
+    test_m.I_max = 2.0f;
+    test_m.id_demag_limit = -1.6f;
 
-    test_fw.Kp = 0.8f;
-    test_fw.Ki = 0.1f;               // 电压环 PI 参数（单位：A/V、A/(V*s)）
+    test_fw.Kp = 0.0f;
+    test_fw.Ki = 40.0f;               // 电压环 PI 参数（单位：A/V、A/(V*s)）
     test_fw.Ts = 4e-4f;               // 控制周期 (s)
     test_fw.margin = 0.95f;           // 电压裕量系数，例如 0.95，见 fw_step 第 1 步
-    test_fw.lpf_alpha = 0.1f;        // 电压幅值低通滤波系数 (0~1)，越小越平滑
+    test_fw.lpf_alpha = 0.0125f;        // 电压幅值低通滤波系数 (0~1)，越小越平滑
     /* 状态量（需要初始化为 0） */
     test_fw.u_mag_filt = 0.0f;       // 滤波后的电压指令幅值
     test_fw.integ = 0.0f;            // 积分项，范围 [0, -id_min]，0 表示不弱磁

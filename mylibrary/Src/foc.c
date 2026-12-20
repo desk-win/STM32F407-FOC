@@ -23,7 +23,7 @@
 #define SQRT3OF3    0.577350f
 #define SQRT3OF2    0.866025f        // 2分之根号3的值
 #define TWO_THIRDS  0.6666667f
-#define FOC_BUS_VOLTAGE_DEFAULT 12.0f
+#define FOC_BUS_VOLTAGE_DEFAULT 12.6f
 #define FOC_BUS_VOLTAGE_MIN      1.0f
 #define FOC_BUS_VOLTAGE_MAX      100.0f
 
@@ -263,7 +263,7 @@ void FOC_IqPID(PID_Control_t *pid)
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
     pid->pid_kp = 1.7f;
-    pid->pid_ki = 0.008f;
+    pid->pid_ki = 0.01f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -275,7 +275,7 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
     pid->pid_kp = 1.7f;
-    pid->pid_ki = 0.008f;
+    pid->pid_ki = 0.01f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -298,7 +298,7 @@ void FOC_SpeedPID(PID_Control_t *pid){
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
     pid->pid_kp = 0.12f;
-    pid->pid_ki = 0.013f;
+    pid->pid_ki = 0.016f;
     pid->pid_kd = 0.0f;
     pid->output_max = 10.0f;
     pid->output_min = -10.0f;
@@ -330,11 +330,8 @@ float FOC_SpeedSetp(float measure_speed, float target_speed){
     return speed;
 }
 
-/*********************这是一段测试代码*******************/
 #define LUT_N 64                       // 把一圈机械角分成 64 份（每份 5.6°）
-static float s_sin[LUT_N], s_cos[LUT_N];   // 每个格子里累加 sin(err)、cos(err)
-static uint32_t cnt[LUT_N];                // 每个格子累加了多少次
-/*******************************************************/
+
 
 
 /*******************无感SMO开关******************/
@@ -345,7 +342,7 @@ uint8_t ekf_button = 0;
 /************************************************/
 volatile uint8_t buffer_full = 0;
 
-float test_iq = 0,test_id = 0;
+float test_uq = 0,test_ud = 0;
 float test_ia = 0,test_ib = 0,test_ic = 0;
 // 测试err
 float test_err = 0;
@@ -383,8 +380,6 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /*******************************************************************/
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-    test_iq = i_q;
-    test_id = i_d;
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_target);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
@@ -393,10 +388,12 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     uq_f = (float)(current_angle*BLDC_LD*i_d + current_angle*BLDC_PSI_F);
     float u_d = ud_pi + ud_f;
     float u_q = uq_pi + uq_f;
-    if (u_d > 5.0f) u_d = 5.0f;
-    if (u_d < -5.0f) u_d = -5.0f;
-    if (u_q > 5.0f) u_q = 5.0f;
-    if (u_q < -5.0f) u_q = -5.0f;
+    // if (u_d > 7.0f) u_d = 7.0f;
+    // if (u_d < -7.0f) u_d = -7.0f;
+    // if (u_q > 7.0f) u_q = 7.0f;
+    // if (u_q < -7.0f) u_q = -7.0f;
+    test_ud = u_d;
+    test_uq = u_q;
     /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
@@ -497,100 +494,6 @@ static float Enc_Corr(uint16_t raw)      // 返回电角度修正量(rad)
     return enc_lut[i0] + f * (enc_lut[i1] - enc_lut[i0]);
 }
 
-/************************找零电角度偏置************************/
-#define CAL_U_V       0.6f        // 开环电压
-#define CAL_STEP_RAD  0.0056f     // 每次中断电角度增量(约 140 rad/s 电角速度),沿用你之前测试的值
-#define CAL_HOLD_N    25000U      // 锁定 1 s(25 kHz)
-#define CAL_ACCEL_N   25000U      // 加速 1 s
-#define CAL_REVS      3           // 每个方向测几圈机械角
-#define CAL_PP        7           // 极对数
-
-volatile cal_state_t cal_state = CAL_OFF;
-static int8_t   cal_dir;                 // +1 正转,-1 反转
-static uint8_t  cal_pass;                // 0 正转,1 反转
-static uint32_t cal_cnt, cal_n;
-static float    cal_theta;               // 命令电角度
-static float    cal_travel;              // 测量阶段已走过的电角度
-static float    cal_S, cal_C;
-float cal_err_f, cal_err_r;              // 两个方向的平均误差(rad)
-float cal_r_f, cal_r_r;                  // 两个方向的锁定度,应 > 0.95
-float cal_gamma, cal_delta, cal_result;  // 滞后角、偏置误差、建议的新偏置(rad)
-
-void Calib_Start(void){
-    cal_theta = 0.0f;
-    cal_pass  = 0U;
-    cal_dir   = +1;
-    cal_cnt   = 0U;
-    cal_state = CAL_HOLD;
-}
-
-static void Calib_Step(void)
-{
-    float u_alpha, u_beta, da, db, dc;
-    float step = 0.0f;
-
-    if (cal_state == CAL_DONE) {          // 结束,输出保持 50%
-        FOC_ApplyDuty(0.5f, 0.5f, 0.5f);
-        return;
-    }
-
-    switch (cal_state) {
-    case CAL_HOLD:                        // 先把转子锁住,等它停稳
-        if (++cal_cnt >= CAL_HOLD_N) { cal_cnt = 0U; cal_state = CAL_ACCEL; }
-        break;
-
-    case CAL_ACCEL:                       // 线性加速,避免失步
-        step = CAL_STEP_RAD * (float)cal_cnt / (float)CAL_ACCEL_N;
-        if (++cal_cnt >= CAL_ACCEL_N) {
-            cal_cnt = 0U; cal_n = 0U; cal_travel = 0.0f; cal_S = 0.0f; cal_C = 0.0f;
-            cal_state = CAL_MEAS;
-        }
-        break;
-
-    case CAL_MEAS: {
-        float err = current_angle - cal_theta;   // current_angle 已含 LUT 修正和当前偏置
-        cal_S += sinf(err);
-        cal_C += cosf(err);
-        cal_n++;
-        step = CAL_STEP_RAD;
-        cal_travel += step;
-
-        if (cal_travel >= (float)CAL_REVS * CAL_PP * FOC_TWO_PI) {
-            float e = atan2f(cal_S, cal_C);
-            float r = sqrtf(cal_S * cal_S + cal_C * cal_C) / (float)cal_n;
-            if (cal_pass == 0U) {
-                cal_err_f = e;  cal_r_f = r;
-                cal_pass = 1U;  cal_dir = -1;           // 切到反转,先锁定
-                cal_cnt = 0U;   cal_state = CAL_HOLD;
-            } else {
-                cal_err_r = e;  cal_r_r = r;
-
-                /* Δ = 两个方向 err 的圆周平均,不依赖回绕方向 */
-                float s = sinf(cal_err_f) + sinf(cal_err_r);
-                float c = cosf(cal_err_f) + cosf(cal_err_r);
-                cal_delta = atan2f(s, c);                       // ±π
-
-                /* δ = 滞后角 = (err_r - err_f)/2,先回绕到 ±π */
-                float g = cal_err_r - cal_err_f;
-                g = atan2f(sinf(g), cosf(g));
-                cal_gamma = 0.5f * g;
-
-                cal_result = FOC_WrapAngle(FocElectricalOffset + cal_delta);
-                cal_state = CAL_DONE;
-            }
-        }
-        break;
-    }
-    default:
-        break;
-    }
-
-    cal_theta = FOC_WrapAngle(cal_theta + (float)cal_dir * step);
-    FOC_RePark(0.0f, (float)cal_dir * CAL_U_V, cal_theta, &u_alpha, &u_beta);   // 反转时 Uq 取负
-    FOC_SVPWM(u_alpha, u_beta, FocBusVoltage, &da, &db, &dc);
-    FOC_ApplyDuty(da, db, dc);
-}
-/*************************************************************/
 
 // 放在定时器里面200us读取一次角度
 void Loop_AngleRead(void){
@@ -626,30 +529,6 @@ void Loop_AngleRead(void){
     
 }
 
-/*************************这个也是测试代码***********************/
-void Dump_EncErr(void)
-{
-    float ms = 0, mc = 0;
-
-    // 先算整体平均误差（这是静态偏置 + 负载滞后）
-    for (int i = 0; i < LUT_N; i++) { ms += s_sin[i]; mc += s_cos[i]; }
-    float mean = atan2f(ms, mc);
-
-    uart_printf("mean_deg=%.2f\r\n", mean * 57.2958f);
-
-    for (int i = 0; i < LUT_N; i++) {
-        if (cnt[i] == 0) { uart_printf("%d: empty\r\n", i); continue; }
-        float err_i = atan2f(s_sin[i], s_cos[i]);
-        float d = err_i - mean;                       // 相对平均值的偏差
-        if (d >  3.14159f) d -= 6.28318f;
-        if (d < -3.14159f) d += 6.28318f;
-        float r = sqrtf(s_sin[i]*s_sin[i] + s_cos[i]*s_cos[i]) / cnt[i];
-        uart_printf("%d: dev_deg=%.2f  r=%.3f  n=%lu\r\n",
-                    i, d * 57.2958f, r, (unsigned long)cnt[i]);
-    }
-}
-/**************************************************************/
-
 /*********************带弱磁控制的电流电压环*********************/
 uint8_t voltage_count = 0;
 HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq_target)
@@ -672,10 +551,10 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
     voltage_count++;
-    float id_ref = 0.0f, iq_ref = 0.0f;
+    static float id_ref = 0.0f, iq_ref = 0.0f;
     if (voltage_count >= 10) {
         voltage_count=0;
-        fw_step(iq_target, 12.6f, ud_prev, uq_prev, &id_ref, &iq_ref);
+        fw_step(iq_target, FOC_BUS_VOLTAGE_DEFAULT, ud_prev, uq_prev, &id_ref, &iq_ref);
     }
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_ref);
@@ -687,7 +566,7 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
     float u_d = ud_pi + ud_f;
     float u_q = uq_pi + uq_f;
     float limit_ud,limit_uq;
-    voltage_limit(12.6f, u_d, u_q, &limit_ud, &limit_uq);
+    voltage_limit(FOC_BUS_VOLTAGE_DEFAULT, u_d, u_q, &limit_ud, &limit_uq);
     /*********************************************************************/
     ud_prev = limit_ud;
     uq_prev = limit_uq;
@@ -702,13 +581,9 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
 }
 /**************************************************************/
 
-float position_target, iq_target, speed_target = 40.0f;
+float position_target, iq_target, id_target, speed_target = 30.0f;
 void FOC_Run(void)
 {
-    // if (cal_state != CAL_OFF) {
-    //     Calib_Step();
-    //     return;
-    // }
     static uint8_t speed_fqe_count = 0;
     static uint8_t position_fqe_count = 0;
     if (FocReady == 0U) {
@@ -726,7 +601,7 @@ void FOC_Run(void)
             loop_speed = Filter_Speed(loop_speed);
             iq_target = FOC_SpeedSetp(loop_speed, speed_target);
         }
-        FOC_CurrentVoltage_Step(current_angle, 0.0f, iq_target);   
+        FOC_CurrentStep(current_angle, id_target, iq_target);   
     }
 }
 
