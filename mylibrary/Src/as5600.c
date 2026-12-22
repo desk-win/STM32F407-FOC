@@ -9,8 +9,8 @@
 
 #define AS5600_STATUS_REG       0x0BU
 #define AS5600_CONF_REG         0x07U
-#define AS5600_CONF_SF_MASK     0x0100U
-#define AS5600_CONF_SF_2X       0x0100U
+#define AS5600_CONF_SF_MASK     0x0000U
+#define AS5600_CONF_SF_2X       0x0000U
 #define AS5600_I2C_TIMEOUT      1000U
 #define AS5600_ANGLE_COUNTS     4096.0f
 #define PI                      3.1415926f

@@ -13,19 +13,23 @@
 extern volatile float loop_angle;
 extern volatile float current_angle;
 extern volatile float loop_speed;
+extern uint16_t raw_angle;
+
 extern float speed_target;
 extern volatile uint8_t buffer_full;
 extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;
 extern uint8_t foc_button;
-extern float id_target;
+extern float id_target, iq_target;
 extern float FocElectricalOffset;
 /********外部申明值*******/
 extern float current_kp;
 
 extern uint8_t smo_button;
 extern uint8_t ekf_button;
-// 测试打印的iq、id
+// 测试打印的id、iq
+extern float test_id,test_iq;
+// 测试打印的uq、ud
 extern float test_uq,test_ud;
 // 测试打印三相电流
 extern float test_ia,test_ib ,test_ic,test_err;
@@ -66,7 +70,7 @@ void FOC_SVPWM(float f_alpha, float f_beta, float vdc,
 
 void FOC_ApplyDuty(float duty_a, float duty_b, float duty_c);
 
-
+float FOC_WrapAngle(float angle);
 void Dump_EncErr(void);
 void Calib_Start(void);
 

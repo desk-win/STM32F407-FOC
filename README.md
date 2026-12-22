@@ -3,4 +3,4 @@
 
 硬件：
 
-![](./docs/images/硬件实物图.jpg)
+<img src="./docs/images/硬件实物图.jpg" width="50%">

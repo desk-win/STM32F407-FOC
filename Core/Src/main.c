@@ -44,6 +44,7 @@
 #include "foc_ekf.h"
 #include <math.h>
 #include "mtpa_v.h"
+#include "angle_correct.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -154,7 +155,7 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   uint32_t temp_count = 0, last_temp_count = 0;
-  // Current_Data_t current;
+  
   // Calib_Start();
   // while (cal_state != CAL_DONE) { }          // 约 6 s
   // int valid = (cal_r_f > 0.95f) && (cal_r_r > 0.95f) &&
@@ -173,14 +174,11 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      id_target += 0.1;
+      iq_target += 0.5;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      id_target -= 0.1;
+      iq_target -= 0.5;
       last_temp_count = temp_count;
-    }
-    if (speed_target <= 160) {
-      speed_target++;
     }
     // if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
     //   last_monitor_tick = HAL_GetTick();
@@ -199,8 +197,8 @@ int main(void)
     //     ekf_button = 0;
     //   }
     // }
-    uart_printf("%f, %f, %f\r\n",loop_speed,speed_target,id_target);
-    HAL_Delay(10);
+    // uart_printf("%f, %f, %f, %f, %f\r\n",test_id, test_iq, test_ia, test_ib, test_ic);
+    uart_printf("%f, %f, %f, %f, %f\r\n",test_iq, test_id, test_ia, test_ib, test_ic);
   }
   /* USER CODE END 3 */
 }
