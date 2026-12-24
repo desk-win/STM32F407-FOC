@@ -35,6 +35,10 @@ err_r = Δ + δ
 
 ### 无感滑模控制参数整定
 
+角度跟踪效果：
+
+<img src="./docs/images/smo角度跟随情况.gif" width="40%">
+
 速度跟踪效果：
 
 <img src="./docs/images/smo速度跟踪.png" width="30%">

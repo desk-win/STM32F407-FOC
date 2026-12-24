@@ -23,6 +23,11 @@ uint8_t SmoReady = 0;
 #define OPEN_STEP    0.008f
 #define OPEN_OMEGA   (OPEN_STEP * 25000.0f)    // 跟步进联动，不再写死
 
+// 给速度给定加斜坡
+#define SPD_FS      (25000.0f / SPD_DIV)     // 速度环频率 1 kHz
+#define OMEGA_SLEW  1500.0f                  // rad/s²，先取 3000
+static const float step = OMEGA_SLEW / SPD_FS;
+
 float open_setp;
 
 float test_emag;
@@ -35,7 +40,7 @@ typedef enum {
 
 static Mode_t mode = MODE_IF;
 static float id_ref = I_START, iq_ref = 0.0f;
-static float omega_f = 0.0f, omega_ref = 0.0f;
+static float omega_f = 0.0f, omega_ref = 0.0f, omega_cmd = 0.0f;
 static uint8_t spd_cnt = 0;
 static PID_Control_t SpeedPid;
 
@@ -45,7 +50,7 @@ void SMO_IqPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.7f;
+    pid->pid_kp = 1.0f;
     pid->pid_ki = 0.01f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
@@ -57,7 +62,7 @@ void SMO_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.7f;
+    pid->pid_kp = 1.0f;
     pid->pid_ki = 0.01f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
@@ -70,7 +75,7 @@ void SMO_SpeedPID(PID_Control_t *pid){
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
     pid->pid_kp = 0.01f;
-    pid->pid_ki = 0.01f;
+    pid->pid_ki = 0.05f;
     pid->pid_kd = 0.0f;
     pid->output_max = 1.5f;
     pid->output_min = -1.5f;
@@ -78,8 +83,8 @@ void SMO_SpeedPID(PID_Control_t *pid){
 
 void Smo_Init(SMO_t *s){
     s->h = 2.0f;
-    s->kp = 100.0f;
-    s->ki = 2000.0f;
+    s->kp = 240.0f;
+    s->ki = 22500.0f;
     s->Ts = 4e-5f;
     s->Ls = 0.0008f;
     s->lpf_alpha = 0.02f;        // 滤波器系数
@@ -143,7 +148,7 @@ void FOC_SmoControl(void){
     }
     Current_Data_t current;
     float i_alpha, i_beta, i_q, i_d;
-    float uq_pi, ud_pi, uq_f, ud_f, u_alpha, u_beta;
+    float uq_pi, ud_pi, u_alpha, u_beta;
     float duty_a, duty_b, duty_c;
     float bus_voltage = monitor_data.bus_voltage;
     static float open_theta = 0;
@@ -161,22 +166,22 @@ void FOC_SmoControl(void){
     SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
     float E_mag = sqrtf(test_smo.Ea*test_smo.Ea + test_smo.Eb*test_smo.Eb);
     test_emag = E_mag;
-    omega_f += 0.002f * (test_smo.omega_hat - omega_f);   // 速度反馈低通，约40Hz
+    omega_f += 0.0075f * (test_smo.omega_hat - omega_f);   // 速度反馈低通，约30Hz
 
     if (mode == MODE_IF) {
         theta  = open_theta;
         id_ref = I_START;
         iq_ref = 0.0f;
-        omega_ref = omega_f;                              // 一直跟随，切换时是当前速度
+        omega_cmd = omega_f;                              // 一直跟随，切换时是当前速度
         // 切换条件：按键 + 观测器自洽（只用SMO内部信息）
         if (E_mag > E_OK_MIN
             && fabsf(test_smo.omega_hat - OPEN_OMEGA) < 20.0f     // ω̂ 与拖动速度一致
             && fabsf(wrap_pi(test_smo.theta_hat - open_theta)) < 0.8f) {
             SpeedPid.integral = 0.6f * I_START;           // 约等于拖动时的有效转矩电流，见下
             iq_ref = 0.6f * I_START;
-            // omega_ref = OPEN_OMEGA;
+            omega_ref = OPEN_OMEGA;
             open_setp = OPEN_OMEGA;
-            omega_ref = open_setp;
+            omega_cmd = open_setp;
             spd_cnt = 0;
             mode = MODE_SMO;
             Led_ON();
@@ -189,7 +194,14 @@ void FOC_SmoControl(void){
 
         if (++spd_cnt >= SPD_DIV) {                       // 1kHz 速度环
             spd_cnt = 0;
-            omega_ref = open_setp;
+            omega_cmd = open_setp;
+            if (omega_cmd - omega_ref >  step){
+                omega_ref += step;
+            }else if (omega_cmd - omega_ref < -step){
+                omega_ref -= step;
+            }else{
+                omega_ref  = omega_cmd;
+            }                                    
             iq_ref = PID_Update(&SpeedPid, omega_f, omega_ref);
         }
 
@@ -200,28 +212,16 @@ void FOC_SmoControl(void){
         }
     }
     test_id = id_ref;
-    test_iq = iq_ref;
+    //test_iq = iq_ref;
     test_omega_ref = omega_ref;
     /*******************************************************************/
     
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
+    test_iq = i_q;
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_ref);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_ref);
-    /*************************dq轴解耦和反电动势前馈************************/
-    // float omega_e = loop_speed * AS5600_POLE_PAIRS;
-    // ud_f = (float)(-omega_e*BLDC_LQ*i_q);
-    // uq_f = (float)(omega_e*BLDC_LD*i_d + omega_e*BLDC_PSI_F);
-    // float u_d = ud_pi + ud_f;
-    // float u_q = uq_pi + uq_f;
-    // if (u_d > 7.0f) u_d = 7.0f;
-    // if (u_d < -7.0f) u_d = -7.0f;
-    // if (u_q > 7.0f) u_q = 7.0f;
-    // if (u_q < -7.0f) u_q = -7.0f;
-    // test_ud = u_d;
-    // test_uq = u_q;
-    /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
 
     FOC_RePark(ud_pi, uq_pi, theta, &u_alpha, &u_beta);

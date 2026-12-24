@@ -197,7 +197,7 @@ int main(void)
       }
     }
     // uart_printf("%f, %f, %f, %f, %f\r\n",test_id, test_iq, test_ia, test_ib, test_ic);
-    uart_printf("%f, %f, %f, %f, %f\r\n",test_smo.theta_hat, current_angle, (test_smo.theta_hat-current_angle),open_setp,test_smo.omega_hat);
+    uart_printf("%f, %f, %f, %f\r\n",test_iq,test_omega_ref,test_smo.omega_hat,Filter_Speed(loop_speed)*7.0f);
     HAL_Delay(1);
   }
   /* USER CODE END 3 */

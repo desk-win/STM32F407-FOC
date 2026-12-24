@@ -12,7 +12,6 @@
 
 #define CONTROL_REGISTER2_DATA   0x0191
 #define CONTROL_REGISTER3_DATA   0x0000
-#define CURRENT_REGISTER3_DATA   0x0030
 
 
 /**
@@ -69,21 +68,27 @@ uint16_t DRV_8301_Read(uint8_t addr){
 */
 void DRV_8301_Init(void){
     uint32_t SO1_Current = 0,SO2_Current = 0;
+    // 三相占空比固定为50%，在零线电压下多次采样获取零偏置
+    DRV_Set_PWM(PWM_ARR / 2, PWM_ARR / 2, PWM_ARR / 2);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
+    HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
     DRV8301_ENGATE();
     DRV_8301_Write(0x02, CONTROL_REGISTER2_DATA);
-    // 偏置电流校准
-    DRV_8301_Write(0x03, CURRENT_REGISTER3_DATA);
-    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+    DRV_8301_Write(0x03, CONTROL_REGISTER3_DATA);
     HAL_Delay(100);
-    for (uint8_t i = 0; i<100; i++) {
+    for (uint8_t i = 0; i<200; i++) {
         SO1_Current += current_injected_raw[0];
         SO2_Current += current_injected_raw[1];
         HAL_Delay(1);
     }
-    offset_current1 = (SO1_Current/100);
-    offset_current2 = (SO2_Current/100);
+    offset_current1 = (SO1_Current/200);
+    offset_current2 = (SO2_Current/200);
     uart_printf("%ld, %ld\r\n",offset_current1,offset_current2);
-    DRV_8301_Write(0x03, CONTROL_REGISTER3_DATA);
 
     // 回读校验
     if ((DRV_8301_Read(0x02) != CONTROL_REGISTER2_DATA) || (DRV_8301_Read(0x03) != CONTROL_REGISTER3_DATA)) { 

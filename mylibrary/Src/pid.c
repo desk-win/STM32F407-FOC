@@ -48,6 +48,7 @@ float PID_Update(PID_Control_t *pid, float now_data, float target){
     if (pid->pid_ki == 0) {
         pid->integral = 0;
     }else {
+        // 抗积分饱和
         pid->integral += (pid->error + (0.1f*(out_put - original_output)/pid->pid_ki))*dt;
     }
     pid->last_error = pid->error;
