@@ -7,6 +7,7 @@
 #include "foc.h"
 #include "stm32f4xx_hal_def.h"
 #include "angle_correct.h"
+#include "foc_smo.h"
 
 float iqtarget = 0.0f;
 
@@ -68,7 +69,8 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc){
         current_injected_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
         __DMB();
         current_injected_ready = 1U;
-        FOC_Run();
+        FOC_SmoControl();
+        // FOC_Run();
         // Open_Loop_Test();
     }
 }

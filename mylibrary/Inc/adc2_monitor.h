@@ -20,6 +20,8 @@ typedef struct {
     float phase_voltage[3];
 } ADC2_MonitorData_t;
 
+extern ADC2_MonitorData_t monitor_data;
+
 HAL_StatusTypeDef ADC2_MonitorRead(ADC2_MonitorData_t *data);
 void ADC2_MonitorDisplay(const ADC2_MonitorData_t *data);
 

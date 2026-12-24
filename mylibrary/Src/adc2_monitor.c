@@ -24,6 +24,8 @@
 #define ADC2_MONITOR_TEMP_MIN_C -55.0f
 #define ADC2_MONITOR_TEMP_MAX_C 150.0f
 
+ADC2_MonitorData_t monitor_data = {0};
+
 enum {
     ADC2_MONITOR_TEMP_CHANNEL = 0,
     ADC2_MONITOR_BUS_CHANNEL,

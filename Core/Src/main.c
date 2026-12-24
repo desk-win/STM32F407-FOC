@@ -119,7 +119,6 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   MTPA_Init();
-  ADC2_MonitorData_t monitor_data = {0};
   uint32_t last_monitor_tick = 0U;
   float initial_bus_voltage = 12.0f;
 
@@ -174,31 +173,32 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      iq_target += 0.5;
+      open_setp += 100;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      iq_target -= 0.5;
+      open_setp -= 100;
       last_temp_count = temp_count;
     }
-    // if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
-    //   last_monitor_tick = HAL_GetTick();
-    //   if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
-    //     FOC_SetBusVoltage(monitor_data.bus_voltage);
-    //     ADC2_MonitorDisplay(&monitor_data);
-    //   }
-    // }
-    // if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
-    //   while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
-    //   if (ekf_button == 0) {
-    //     Led_ON();
-    //     ekf_button = 1;
-    //   }else {
-    //     Led_OFF();
-    //     ekf_button = 0;
-    //   }
-    // }
+    if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
+      last_monitor_tick = HAL_GetTick();
+      if (ADC2_MonitorRead(&monitor_data) == HAL_OK) {
+        FOC_SetBusVoltage(monitor_data.bus_voltage);
+        ADC2_MonitorDisplay(&monitor_data);
+      }
+    }
+    if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
+      while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
+      if (smo_button == 0) {
+        Led_ON();
+        smo_button = 1;
+      }else {
+        Led_OFF();
+        smo_button = 0;
+      }
+    }
     // uart_printf("%f, %f, %f, %f, %f\r\n",test_id, test_iq, test_ia, test_ib, test_ic);
-    uart_printf("%f, %f, %f, %f, %f\r\n",test_iq, test_id, test_ia, test_ib, test_ic);
+    uart_printf("%f, %f, %f, %f, %f\r\n",test_smo.theta_hat, current_angle, (test_smo.theta_hat-current_angle),open_setp,test_smo.omega_hat);
+    HAL_Delay(1);
   }
   /* USER CODE END 3 */
 }

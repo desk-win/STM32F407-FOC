@@ -3,6 +3,15 @@
 #include <stdint.h>
 #include "dwt.h"
 
+void PID_Reset(PID_Control_t *pid){
+    pid->error = 0.0f;
+    pid->last_error = 0.0f;
+    pid->integral = 0.0f;
+    pid->now_tick = 0.0f;
+    pid->last_tick = 0.0f;
+    pid->output_max = 0.0f;
+    pid->output_min = 0.0f;
+}
 
 float PID_Update(PID_Control_t *pid, float now_data, float target){
     float out_put;

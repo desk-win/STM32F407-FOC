@@ -19,8 +19,14 @@ typedef struct {
 } SMO_t;
 
 extern SMO_t test_smo;
+extern float smo_open_theta;
+extern float test_emag;
+extern float test_omega_ref;
+extern float open_setp;
 
 void Smo_Init(SMO_t *s);
 void SMO_Update(SMO_t *s, float ia, float ib, float ua, float ub);
+void FOC_SmoControl(void);
+
 
 #endif

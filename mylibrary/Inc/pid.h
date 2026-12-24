@@ -17,6 +17,7 @@ typedef struct{
     uint8_t time_initialized;           // 判断是否第一次执行
 } PID_Control_t;
 
+void PID_Reset(PID_Control_t *pid);
 float PID_Update(PID_Control_t *pid, float now_data, float target);
 
 #endif

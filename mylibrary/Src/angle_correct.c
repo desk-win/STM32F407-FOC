@@ -34,7 +34,7 @@ void Open_Loop_Test(void){
         if (count < 100000U) count++;
         theta_ramp = FOC_WrapAngle(theta_ramp + 0.0056f * k);
 
-        FOC_RePark(0.0f, 1.0f, (current_angle), &u_alpha, &u_beta); 
+        FOC_RePark(0.0f, 1.0f, theta_ramp, &u_alpha, &u_beta); 
 
         angle_test_err = FOC_WrapAngle(current_angle - theta_ramp);
         if (settle < 75000U) {            // 前 2 s 让转子锁定，不统计

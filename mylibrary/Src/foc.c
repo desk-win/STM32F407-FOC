@@ -398,7 +398,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     // test_uq = u_q;
     /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
-    FOC_RePark(0.0f, 0.6f, theta, &u_alpha, &u_beta);
+    FOC_RePark(ud_pi, uq_pi, theta, &u_alpha, &u_beta);
     per_ua = u_alpha;
     per_ub = u_beta;
     /* 6. SVPWM 计算三相占空比 */
@@ -584,7 +584,7 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
 }
 /**************************************************************/
 
-float position_target, iq_target, id_target = 0.0f, speed_target = 30.0f;
+float position_target, iq_target = 0.8f, id_target = 0.0f, speed_target = 30.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
