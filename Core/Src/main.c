@@ -153,7 +153,7 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t temp_count = 0, last_temp_count = 0;
+  int32_t temp_count = 0, last_temp_count = 0;
   
   // Calib_Start();
   // while (cal_state != CAL_DONE) { }          // 约 6 s
@@ -173,10 +173,10 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      open_setp += 100;
+      iq_target += 0.1f;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      open_setp -= 100;
+      iq_target -= 0.1f;
       last_temp_count = temp_count;
     }
     if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
@@ -188,16 +188,25 @@ int main(void)
     }
     if (HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET) {
       while(HAL_GPIO_ReadPin(Encoder_SW_GPIO_Port, Encoder_SW_Pin) == GPIO_PIN_RESET);
-      if (smo_button == 0) {
-        Led_ON();
-        smo_button = 1;
+      if (printf_idq == 0) {
+        
+        printf_idq = 1;
       }else {
-        Led_OFF();
-        smo_button = 0;
+        
+        printf_idq = 0;
       }
     }
-    // uart_printf("%f, %f, %f, %f, %f\r\n",test_id, test_iq, test_ia, test_ib, test_ic);
-    uart_printf("%f, %f, %f, %f\r\n",test_iq,test_omega_ref,test_smo.omega_hat,Filter_Speed(loop_speed)*7.0f);
+
+    if (printf_idq_done) {
+      for (uint16_t i = 0; i<2048; i++) {
+        uart_printf("%f, %f, %f, %f, %f, %f\r\n",logiqbuf[i][0], logiqbuf[i][1], logiqbuf[i][2],
+                    logiqbuf[i][3], logiqbuf[i][4], logiqbuf[i][5]);
+      }
+      printf_idq_done = 0;
+    }
+
+    
+    
     HAL_Delay(1);
   }
   /* USER CODE END 3 */

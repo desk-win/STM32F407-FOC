@@ -32,6 +32,10 @@ volatile float loop_angle = 0.0f;           // 多圈机械角度
 volatile float loop_speed = 0.0f;           // 用机械角度计算得到
 uint16_t raw_angle = 0;
 uint8_t foc_button = 1;
+
+uint8_t printf_idq = 0, printf_idq_done = 0;
+float logiqbuf[2048][6];
+
 /**
 *   @brief 对输入变量进行克拉克变换
 *
@@ -262,8 +266,8 @@ void FOC_IqPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.7f;
-    pid->pid_ki = 0.01f;
+    pid->pid_kp = 1.0f;
+    pid->pid_ki = 0.8f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -274,8 +278,8 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.7f;
-    pid->pid_ki = 0.01f;
+    pid->pid_kp = 0.8f;
+    pid->pid_ki = 0.8f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -341,7 +345,7 @@ uint8_t smo_button = 0;
 uint8_t ekf_button = 0;
 /************************************************/
 volatile uint8_t buffer_full = 0;
-float test_id = 0,test_iq = 0;
+volatile float test_id = 0,test_iq = 0;
 float test_uq = 0,test_ud = 0;
 float test_ia = 0,test_ib = 0,test_ic = 0;
 // 测试err
@@ -359,35 +363,34 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     if (Current_Read(&current) != HAL_OK) {
         uart_printf("read current fail\r\n");
     }
-    test_ia = current.current_a;
-    test_ib = current.current_b;
-    test_ic = current.current_c;
     /* 2. 三相电流做克拉克变换得到 alpha/beta 电流 */
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
-    
-    /****************************无感SMO观测器**************************/
-    static float per_ua = 0,per_ub = 0;
-    // SMO_Update(&test_smo, i_alpha, i_beta, per_ua, per_ub);
-    // if (smo_button) {
-    //     theta = test_smo.theta_hat;
-    // }
-    /*******************************************************************/
-    /*****************************无感EKF观测器**************************/
-    // EKF_Step(&test_ekf, per_ua, per_ub, i_alpha, i_beta);
-    // if (ekf_button) {
-    //     theta = test_ekf.x[3];
-    // }
-    /*******************************************************************/
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-    test_id = i_d;
-    test_iq = i_q;
+
+    if ((printf_idq == 1) && (printf_idq_done==0)) {
+        static uint16_t log_index = 0;
+        logiqbuf[log_index][0] = i_d;
+        logiqbuf[log_index][1] = i_q;
+        logiqbuf[log_index][2] = current.current_a;
+        logiqbuf[log_index][3] = current.current_b;
+        logiqbuf[log_index][4] = current.current_c;
+        logiqbuf[log_index][5] = current_angle;
+        log_index++;
+        if (log_index >= 2048) {
+            log_index = 0;
+            printf_idq = 0;
+            printf_idq_done = 1;
+        }
+    }
+
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_target);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
     /*************************dq轴解耦和反电动势前馈************************/
-    // ud_f = (float)(-current_angle*BLDC_LQ*i_q);
-    // uq_f = (float)(current_angle*BLDC_LD*i_d + current_angle*BLDC_PSI_F);
+    // float omega_e = loop_speed * AS5600_POLE_PAIRS;
+    // ud_f = (float)(-omega_e*BLDC_LQ*i_q);
+    // uq_f = (float)(omega_e*BLDC_LD*i_d + omega_e*BLDC_PSI_F);
     // float u_d = ud_pi + ud_f;
     // float u_q = uq_pi + uq_f;
     // if (u_d > 7.0f) u_d = 7.0f;
@@ -399,8 +402,6 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
     FOC_RePark(ud_pi, uq_pi, theta, &u_alpha, &u_beta);
-    per_ua = u_alpha;
-    per_ub = u_beta;
     /* 6. SVPWM 计算三相占空比 */
     FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
     /* 7. 将占空比写入 TIM1 三路比较寄存器 */
@@ -529,6 +530,7 @@ void Loop_AngleRead(void){
                LOOP_SPEED_ZERO_TIMEOUT_US) {
         loop_speed = 0.0f;
     }
+    loop_speed = Filter_Speed(loop_speed);
     
 }
 
@@ -584,16 +586,18 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
 }
 /**************************************************************/
 
-float position_target, iq_target = 0.8f, id_target = 0.0f, speed_target = 30.0f;
+float position_target, iq_target = 0.4f, id_target = 0.0f, speed_target = 30.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
     static uint8_t position_fqe_count = 0;
+    static uint8_t current_fqe_count = 0;
     if (FocReady == 0U) {
         return;
     }
     speed_fqe_count++;
     position_fqe_count++;
+    current_fqe_count++;
     if (foc_button == 1) {
         // if (position_fqe_count >= 25) {
         //     position_fqe_count = 0;
@@ -601,10 +605,11 @@ void FOC_Run(void)
         // }
         // if (speed_fqe_count >= 5) {
         //     speed_fqe_count = 0;
-        //     loop_speed = Filter_Speed(loop_speed);
         //     iq_target = FOC_SpeedSetp(loop_speed, speed_target);
         // }
-        FOC_CurrentStep(current_angle, id_target, iq_target);   
+        FOC_CurrentStep(current_angle, id_target, iq_target);
+        
+        
     }
 }
 

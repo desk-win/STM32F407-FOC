@@ -12,7 +12,7 @@ SMO_t test_smo;
 static PID_Control_t FocPidD;
 static PID_Control_t FocPidQ;
 float smo_open_theta;
-uint8_t SmoReady = 0;
+volatile uint8_t SmoReady = 0;
 
 #define I_START      1.0f        // IF 阶段 id 电流，按你实际值填
 #define SPD_DIV      25          // 25kHz / 25 = 1kHz 速度环
@@ -28,7 +28,7 @@ uint8_t SmoReady = 0;
 #define OMEGA_SLEW  1500.0f                  // rad/s²，先取 3000
 static const float step = OMEGA_SLEW / SPD_FS;
 
-float open_setp;
+float volatile open_setp;
 
 float test_emag;
 float test_omega_ref;
@@ -50,8 +50,8 @@ void SMO_IqPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.0f;
-    pid->pid_ki = 0.01f;
+    pid->pid_kp = 1.2f;
+    pid->pid_ki = 8.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -62,8 +62,8 @@ void SMO_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.0f;
-    pid->pid_ki = 0.01f;
+    pid->pid_kp = 1.2f;
+    pid->pid_ki = 8.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -74,8 +74,8 @@ void SMO_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.01f;
-    pid->pid_ki = 0.05f;
+    pid->pid_kp = 0.005f;
+    pid->pid_ki = 0.3f;
     pid->pid_kd = 0.0f;
     pid->output_max = 1.5f;
     pid->output_min = -1.5f;
@@ -141,6 +141,11 @@ void SMO_Update(SMO_t *s, float ia, float ib, float ua, float ub)
     // θ̂ 归一到 [0, 2π)
     s->theta_hat = AS5600_WrapRadAngle(s->theta_hat);
 }
+
+
+float logbuf[LOG_N][7];
+static uint16_t log_i = 0, log_div = 0, log_n_div = 25;   // 5→5kHz，25→1kHz
+volatile uint8_t log_arm = 0, log_done = 0;             // arm=1开始录制，done=1录制结束
 
 void FOC_SmoControl(void){
     if (SmoReady == 0U) {
@@ -211,14 +216,22 @@ void FOC_SmoControl(void){
             smo_button = 0;
         }
     }
-    test_id = id_ref;
-    //test_iq = iq_ref;
-    test_omega_ref = omega_ref;
     /*******************************************************************/
-    
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-    test_iq = i_q;
+    if (log_arm && !log_done) {
+        if (++log_div >= log_n_div) {
+            log_div = 0;
+            logbuf[log_i][0] = test_smo.theta_hat;
+            logbuf[log_i][1] = current_angle;        // 控制环里一直用的那个电角度变量
+            logbuf[log_i][2] = test_smo.omega_hat;
+            logbuf[log_i][3] = omega_ref;
+            logbuf[log_i][4] = iq_ref;
+            logbuf[log_i][5] = i_q;
+            logbuf[log_i][6] = i_d;
+            if (++log_i >= LOG_N) { log_done = 1; log_arm = 0; }
+        }
+    }
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_ref);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_ref);

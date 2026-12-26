@@ -22,7 +22,12 @@ extern SMO_t test_smo;
 extern float smo_open_theta;
 extern float test_emag;
 extern float test_omega_ref;
-extern float open_setp;
+extern volatile float open_setp;
+extern volatile uint8_t log_arm, log_done;
+
+#define LOG_N 2048
+extern float logbuf[LOG_N][7];
+
 
 void Smo_Init(SMO_t *s);
 void SMO_Update(SMO_t *s, float ia, float ib, float ua, float ub);

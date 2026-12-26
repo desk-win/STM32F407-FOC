@@ -28,11 +28,16 @@ extern float current_kp;
 extern uint8_t smo_button;
 extern uint8_t ekf_button;
 // 测试打印的id、iq
-extern float test_id,test_iq;
+extern volatile float test_id,test_iq;
 // 测试打印的uq、ud
 extern float test_uq,test_ud;
 // 测试打印三相电流
 extern float test_ia,test_ib ,test_ic,test_err;
+
+
+extern uint8_t printf_idq, printf_idq_done;
+extern float logiqbuf[2048][6];
+
 /**************************/
 typedef enum {
     CAL_OFF = 0, 

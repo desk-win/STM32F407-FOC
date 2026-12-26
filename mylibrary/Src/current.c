@@ -69,9 +69,8 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc){
         current_injected_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
         __DMB();
         current_injected_ready = 1U;
-        FOC_SmoControl();
-        // FOC_Run();
-        // Open_Loop_Test();
+        // FOC_SmoControl();
+        FOC_Run();
     }
 }
 
