@@ -30,8 +30,10 @@
 volatile float current_angle = 0.0f;        // 电角度
 volatile float loop_angle = 0.0f;           // 多圈机械角度
 volatile float loop_speed = 0.0f;           // 用机械角度计算得到
+volatile float loop_speed_obs = 0.0f;       // 带iq前馈速度观测器输出(rad/s)
 uint16_t raw_angle = 0;
 uint8_t foc_button = 1;
+uint8_t speed_obs_use_button = 1;           // 1: 速度环使用观测器速度; 0: 使用原loop_speed
 
 uint8_t printf_idq = 0, printf_idq_done = 0;
 float logiqbuf[2048][6];
@@ -226,6 +228,11 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 #define FOC_TWO_PI                 6.2831853f
 #define FOC_PI                     3.14159265f
 #define FOC_CURRENT_DT_S           0.00004f     /* 25kHz 电流环周期: 40us */
+#define FOC_SPEED_DIV              10U          /* 速度环分频: 25kHz / 10 = 2.5kHz */
+#define FOC_SPEED_DT_S             (FOC_CURRENT_DT_S * (float)FOC_SPEED_DIV) /* 400us */
+#define FOC_SPEED_OBS_WO_RAD_S     250.0f       /* 速度观测器带宽 rad/s (~32Hz, 可按噪声与动态调整) */
+#define FOC_SPEED_OBS_OMEGA_MAX    500.0f       /* 观测速度限幅 rad/s */
+#define FOC_SPEED_OBS_D_MAX        50000.0f     /* 扰动加速度限幅 rad/s^2 */
 #define FOC_ANGLE_UPDATE_DT_S      0.0002f      /* TIM2 角度更新周期: 200us */
 #define FOC_PLL_WN_RAD_S           250.0f       /* PLL 自然角频率 rad/s (~40Hz 带宽) */
 #define FOC_PLL_ZETA               0.707f       /* PLL 阻尼比 */
@@ -252,6 +259,10 @@ static PID_Control_t FocPidQ;
 static PID_Control_t FocPidPosition;
 static PID_Control_t FocPidSpeed;
 Angle_PLL_t angle_pll;
+Speed_Obs_t speed_obs;
+static float speed_obs_iq_sum = 0.0f;
+static uint8_t speed_obs_iq_count = 0U;
+static float speed_obs_last_iq_avg = 0.0f;
 float FocElectricalOffset;
 static uint8_t FocReady;
 static volatile float FocBusVoltage = FOC_BUS_VOLTAGE_DEFAULT;
@@ -382,6 +393,76 @@ float FOC_AnglePLL_Predict(Angle_PLL_t *pll, float dt_s)
     return theta;
 }
 
+/**
+*   @brief 初始化带 iq 前馈的三阶机械速度观测器 (LESO)
+*
+*/
+void FOC_SpeedObs_Init(Speed_Obs_t *obs)
+{
+    if (obs == NULL) {
+        return;
+    }
+    obs->theta_hat = 0.0f;
+    obs->omega_hat = 0.0f;
+    obs->d_hat = 0.0f;
+    obs->b0 = BLDC_B0;
+    obs->wo = FOC_SPEED_OBS_WO_RAD_S;
+    obs->ts = FOC_SPEED_DT_S;
+    obs->omega_max = FOC_SPEED_OBS_OMEGA_MAX;
+    obs->d_max = FOC_SPEED_OBS_D_MAX;
+    obs->initialized = 0U;
+    speed_obs_iq_sum = 0.0f;
+    speed_obs_iq_count = 0U;
+    speed_obs_last_iq_avg = 0.0f;
+    loop_speed_obs = 0.0f;
+}
+
+/**
+*   @brief 每个速度周期调用一次，利用连续机械角和平均实测 iq 更新速度估计
+*
+*/
+void FOC_SpeedObs_Step(Speed_Obs_t *obs, float theta_meas, float iq_avg)
+{
+    if ((obs == NULL) || (!isfinite(theta_meas)) || (!isfinite(iq_avg))) {
+        return;
+    }
+
+    if (obs->initialized == 0U) {
+        obs->theta_hat = theta_meas;
+        obs->omega_hat = 0.0f;
+        obs->d_hat = 0.0f;
+        obs->initialized = 1U;
+        return;
+    }
+
+    float wo = obs->wo;
+    float b1 = 3.0f * wo;
+    float b2 = 3.0f * wo * wo;
+    float b3 = wo * wo * wo;
+
+    float err = theta_meas - obs->theta_hat;
+
+    float theta_next = obs->theta_hat + obs->ts * (obs->omega_hat + b1 * err);
+    float omega_next = obs->omega_hat + obs->ts * (obs->b0 * iq_avg + obs->d_hat + b2 * err);
+    float d_next = obs->d_hat + obs->ts * (b3 * err);
+
+    if (omega_next > obs->omega_max) {
+        omega_next = obs->omega_max;
+    } else if (omega_next < -obs->omega_max) {
+        omega_next = -obs->omega_max;
+    }
+
+    if (d_next > obs->d_max) {
+        d_next = obs->d_max;
+    } else if (d_next < -obs->d_max) {
+        d_next = -obs->d_max;
+    }
+
+    obs->theta_hat = theta_next;
+    obs->omega_hat = omega_next;
+    obs->d_hat = d_next;
+}
+
 float current_kp = 0.15f;
 // 电流Iq PID
 void FOC_IqPID(PID_Control_t *pid)
@@ -419,13 +500,14 @@ void FOC_PositionPID(PID_Control_t *pid){
     pid->output_max = 60.0f;
     pid->output_min = -60.0f;
 }
+float speed_kp = 0.0175f,speed_ki = 0.4f;
 // 速度PID
 void FOC_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.009f;
-    pid->pid_ki = 0.17f;
+    pid->pid_kp = speed_kp;
+    pid->pid_ki = speed_ki;
     pid->pid_kd = 0.0f;
     pid->output_max = 10.0f;
     pid->output_min = -10.0f;
@@ -456,6 +538,10 @@ float FOC_SpeedSetp(float measure_speed, float target_speed){
     if ((printf_idq == 1) && (printf_idq_done==0)) {
         static uint16_t log_index = 0;
         logiqbuf[log_index][0] = measure_speed;
+        logiqbuf[log_index][1] = loop_speed;
+        logiqbuf[log_index][2] = speed_obs.omega_hat;
+        logiqbuf[log_index][3] = speed_obs_last_iq_avg;
+        logiqbuf[log_index][4] = speed_obs.d_hat;
         log_index++;
         if (log_index >= 1000) {
             target_speed = 80.0f;
@@ -504,6 +590,9 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
+    /* 累加实测 iq，供速度环观测器每 10 拍取平均 */
+    speed_obs_iq_sum += i_q;
+    speed_obs_iq_count++;
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_target);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
@@ -595,6 +684,7 @@ void FOC_Init(float bus_voltage)
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
     FocElectricalOffset = 1.3770f;
     FOC_AnglePLL_Init(&angle_pll);
+    FOC_SpeedObs_Init(&speed_obs);
     FocReady = 1U;
 }
 
@@ -737,9 +827,17 @@ void FOC_Run(void)
         //     position_fqe_count = 0;
         //     speed_target = FOC_PositionStep(loop_angle, position_target);
         // }
-        if (speed_fqe_count >= 10) {
+        if (speed_fqe_count >= FOC_SPEED_DIV) {
             speed_fqe_count = 0;
-            iq_target = FOC_SpeedSetp(loop_speed, speed_target);
+            if (speed_obs_iq_count > 0U) {
+                speed_obs_last_iq_avg = speed_obs_iq_sum / (float)speed_obs_iq_count;
+                speed_obs_iq_sum = 0.0f;
+                speed_obs_iq_count = 0U;
+            }
+            FOC_SpeedObs_Step(&speed_obs, loop_angle, speed_obs_last_iq_avg);
+            loop_speed_obs = speed_obs.omega_hat;
+            float speed_feedback = (speed_obs_use_button != 0U) ? loop_speed_obs : loop_speed;
+            iq_target = FOC_SpeedSetp(speed_feedback, speed_target);
         }
         FOC_CurrentStep(pll_theta, id_target, iq_target);
         
