@@ -173,10 +173,10 @@ int main(void)
     Encoder_Update();
     temp_count = Encoder_GetCount();
     if (temp_count > last_temp_count) {
-      iq_target += 0.1f;
+      speed_target += 10.0f;
       last_temp_count = temp_count;
     }else if (temp_count < last_temp_count) {
-      iq_target -= 0.1f;
+      speed_target -= 10.0f;
       last_temp_count = temp_count;
     }
     if ((HAL_GetTick() - last_monitor_tick) >= 250U) {
@@ -196,17 +196,17 @@ int main(void)
         printf_idq = 0;
       }
     }
-
     if (printf_idq_done) {
       for (uint16_t i = 0; i<2048; i++) {
-        uart_printf("%f, %f, %f, %f, %f, %f\r\n",logiqbuf[i][0], logiqbuf[i][1], logiqbuf[i][2],
-                    logiqbuf[i][3], logiqbuf[i][4], logiqbuf[i][5]);
+        // uart_printf("%f, %f, %f, %f, %f, %f\r\n",logiqbuf[i][0], logiqbuf[i][1], logiqbuf[i][2],
+        //             logiqbuf[i][3], logiqbuf[i][4], logiqbuf[i][5]);
+        uart_printf("%f\r\n",logiqbuf[i][0]);
       }
       printf_idq_done = 0;
     }
 
     
-    
+    // uart_printf("%f\r\n",loop_speed);
     HAL_Delay(1);
   }
   /* USER CODE END 3 */

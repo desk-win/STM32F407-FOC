@@ -35,6 +35,18 @@ err_r = Δ + δ
 
 ### 有感三环参数整定
 
+电流环：
+
+取电流环带宽为200Hz，${K_p=\omega_{bw}\,L}\approx 10$ ${K_i=K_p\frac{R}{L}=\omega_{bw}\,R}\approx 4398$
+Kp取10的时候出现超调，取8.8
+
+效果：
+
+<img src="./docs/images/电流环效果.png" width="30%"> <img src="./docs/images/电流环阶跃响应.png" width="29%">
+
+速度环：
+
+取速度环的带宽为50Hz，$K_p=\frac{2\,\omega_n J}{K_t}$ $K_i=\frac{\omega_n^2 J}{K_t}$
 
 
 

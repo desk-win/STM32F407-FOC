@@ -224,6 +224,15 @@ void FOC_Get_Duty(float Ualpha, float Ubeta, float Udc, float Ts, FOC_Duty_Data_
 
 /* 最小可转 FOC 链路参数，首次测试请使用限流电源并空载运行 */
 #define FOC_TWO_PI                 6.2831853f
+#define FOC_PI                     3.14159265f
+#define FOC_CURRENT_DT_S           0.00004f     /* 25kHz 电流环周期: 40us */
+#define FOC_ANGLE_UPDATE_DT_S      0.0002f      /* TIM2 角度更新周期: 200us */
+#define FOC_PLL_WN_RAD_S           250.0f       /* PLL 自然角频率 rad/s (~40Hz 带宽) */
+#define FOC_PLL_ZETA               0.707f       /* PLL 阻尼比 */
+#define FOC_PLL_KP                 (2.0f * FOC_PLL_ZETA * FOC_PLL_WN_RAD_S)
+#define FOC_PLL_KI                 (FOC_PLL_WN_RAD_S * FOC_PLL_WN_RAD_S)
+#define FOC_PLL_OMEGA_MAX_RAD_S    2000.0f      /* 电角速度限幅 rad/s */
+#define FOC_PLL_MAX_DT_S           0.001f       /* 单次矫正积分 dt 上限: 1ms */
 #define FOC_ALIGN_CURRENT_A        0.80f
 #define FOC_ALIGN_TIME_MS          2000U
 #define FOC_IQ_LIMIT_A             0.50f
@@ -242,6 +251,7 @@ static PID_Control_t FocPidD;
 static PID_Control_t FocPidQ;
 static PID_Control_t FocPidPosition;
 static PID_Control_t FocPidSpeed;
+Angle_PLL_t angle_pll;
 float FocElectricalOffset;
 static uint8_t FocReady;
 static volatile float FocBusVoltage = FOC_BUS_VOLTAGE_DEFAULT;
@@ -259,6 +269,119 @@ float FOC_WrapAngle(float angle)
     return angle;
 }
 
+// 角度误差归一到[-pi, pi)
+static float FOC_WrapAnglePi(float angle)
+{
+    while (angle >= FOC_PI) {
+        angle -= FOC_TWO_PI;
+    }
+    while (angle < -FOC_PI) {
+        angle += FOC_TWO_PI;
+    }
+    return angle;
+}
+
+/**
+*   @brief 初始化角度 PLL
+*
+*/
+void FOC_AnglePLL_Init(Angle_PLL_t *pll)
+{
+    if (pll == NULL) {
+        return;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    pll->theta_e = 0.0f;
+    pll->omega_e = 0.0f;
+    pll->integral = 0.0f;
+    pll->err = 0.0f;
+    pll->kp = FOC_PLL_KP;
+    pll->ki = FOC_PLL_KI;
+    pll->omega_max = FOC_PLL_OMEGA_MAX_RAD_S;
+    pll->initialized = 0U;
+    __set_PRIMASK(primask);
+}
+
+/**
+*   @brief 200us 读取到矫正电角度时调用，更新 PLL 速度估计与积分项
+*
+*/
+void FOC_AnglePLL_Correct(Angle_PLL_t *pll, float meas_angle, float dt_s)
+{
+    if ((pll == NULL) || (dt_s <= 0.0f) || (!isfinite(meas_angle))) {
+        return;
+    }
+
+    float wrapped_meas = FOC_WrapAngle(meas_angle);
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    if (pll->initialized == 0U) {
+        pll->theta_e = wrapped_meas;
+        pll->omega_e = 0.0f;
+        pll->integral = 0.0f;
+        pll->err = 0.0f;
+        pll->initialized = 1U;
+        __set_PRIMASK(primask);
+        return;
+    }
+
+    float err = FOC_WrapAnglePi(wrapped_meas - pll->theta_e);
+    pll->err = err;
+
+    pll->integral += pll->ki * err * dt_s;
+    if (pll->integral > pll->omega_max) {
+        pll->integral = pll->omega_max;
+    } else if (pll->integral < -pll->omega_max) {
+        pll->integral = -pll->omega_max;
+    }
+
+    float omega = pll->kp * err + pll->integral;
+    if (omega > pll->omega_max) {
+        omega = pll->omega_max;
+    } else if (omega < -pll->omega_max) {
+        omega = -pll->omega_max;
+    }
+    pll->omega_e = omega;
+
+    __set_PRIMASK(primask);
+}
+
+/**
+*   @brief 25kHz 电流环调用，按估计电角速度连续外推电角度
+*
+*/
+float FOC_AnglePLL_Predict(Angle_PLL_t *pll, float dt_s)
+{
+    if (pll == NULL) {
+        return current_angle;
+    }
+
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    if (pll->initialized == 0U) {
+        float fallback = current_angle;
+        __set_PRIMASK(primask);
+        return fallback;
+    }
+
+    float theta = pll->theta_e + pll->omega_e * dt_s;
+    if (theta >= FOC_TWO_PI) {
+        theta -= FOC_TWO_PI;
+    } else if (theta < 0.0f) {
+        theta += FOC_TWO_PI;
+    }
+    if ((theta >= FOC_TWO_PI) || (theta < 0.0f)) {
+        theta = FOC_WrapAngle(theta);
+    }
+    pll->theta_e = theta;
+
+    __set_PRIMASK(primask);
+    return theta;
+}
+
 float current_kp = 0.15f;
 // 电流Iq PID
 void FOC_IqPID(PID_Control_t *pid)
@@ -266,8 +389,8 @@ void FOC_IqPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 1.0f;
-    pid->pid_ki = 0.8f;
+    pid->pid_kp = 9.0f;
+    pid->pid_ki = 4000.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -278,8 +401,8 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.8f;
-    pid->pid_ki = 0.8f;
+    pid->pid_kp = 9.0f;
+    pid->pid_ki = 4400.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
     pid->output_min = -7.0f;
@@ -301,8 +424,8 @@ void FOC_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 0.12f;
-    pid->pid_ki = 0.016f;
+    pid->pid_kp = 0.009f;
+    pid->pid_ki = 0.17f;
     pid->pid_kd = 0.0f;
     pid->output_max = 10.0f;
     pid->output_min = -10.0f;
@@ -330,6 +453,20 @@ float FOC_PositionStep(float measure_angle, float target_angle){
 
 // 速度环
 float FOC_SpeedSetp(float measure_speed, float target_speed){
+    if ((printf_idq == 1) && (printf_idq_done==0)) {
+        static uint16_t log_index = 0;
+        logiqbuf[log_index][0] = measure_speed;
+        log_index++;
+        if (log_index >= 1000) {
+            target_speed = 80.0f;
+        }
+        if (log_index >= 2048) {
+            log_index = 0;
+            printf_idq = 0;
+            printf_idq_done = 1;
+            
+        }
+    }
     float speed = PID_Update(&FocPidSpeed, measure_speed, target_speed);
     return speed;
 }
@@ -367,23 +504,6 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     FOC_Clarke(current.current_a, current.current_b, current.current_c, &i_alpha, &i_beta);
     /* 3. 用转子电角度做帕克变换得到 d/q 电流 */
     FOC_Park(i_alpha, i_beta, theta, &i_q, &i_d);
-
-    if ((printf_idq == 1) && (printf_idq_done==0)) {
-        static uint16_t log_index = 0;
-        logiqbuf[log_index][0] = i_d;
-        logiqbuf[log_index][1] = i_q;
-        logiqbuf[log_index][2] = current.current_a;
-        logiqbuf[log_index][3] = current.current_b;
-        logiqbuf[log_index][4] = current.current_c;
-        logiqbuf[log_index][5] = current_angle;
-        log_index++;
-        if (log_index >= 2048) {
-            log_index = 0;
-            printf_idq = 0;
-            printf_idq_done = 1;
-        }
-    }
-
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
     ud_pi = PID_Update(&FocPidD, i_d, id_target);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
@@ -401,6 +521,7 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     // test_uq = u_q;
     /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
+    
     FOC_RePark(ud_pi, uq_pi, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
     FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
@@ -473,6 +594,7 @@ void FOC_Init(float bus_voltage)
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
     FocElectricalOffset = 1.3770f;
+    FOC_AnglePLL_Init(&angle_pll);
     FocReady = 1U;
 }
 
@@ -500,11 +622,24 @@ static float Enc_Corr(uint16_t raw)      // 返回电角度修正量(rad)
 
 // 放在定时器里面200us读取一次角度
 void Loop_AngleRead(void){
+    float mech;
     float elec;
-    AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &elec);
+    static float pll_accum_dt_s = 0.0f;
+    HAL_StatusTypeDef i2c_status =
+        AS5600_ReadMechanicalElectricalAngles(&raw_angle, &mech, &elec);
     float corr = Enc_Corr(raw_angle);
-    loop_angle -= corr / 7.0f;                               // 机械角误差 = 电角度误差 / 极对数
+    loop_angle = mech - corr / AS5600_POLE_PAIRS;            // 机械角误差 = 电角度误差 / 极对数
     current_angle = FOC_WrapAngle(elec - FocElectricalOffset - corr);
+
+    /* 200us 到来且拿到新的 I2C 角度值时，用矫正后的电角度更新 PLL */
+    pll_accum_dt_s += FOC_ANGLE_UPDATE_DT_S;
+    if (pll_accum_dt_s > FOC_PLL_MAX_DT_S) {
+        pll_accum_dt_s = FOC_PLL_MAX_DT_S;
+    }
+    if (i2c_status == HAL_OK) {
+        FOC_AnglePLL_Correct(&angle_pll, current_angle, pll_accum_dt_s);
+        pll_accum_dt_s = 0.0f;
+    }
     
     // AS5600_ReadMechanicalElectricalAngles(&raw_angle, &loop_angle, &current_angle);
     uint32_t now_us = Get_DWTTime();
@@ -586,28 +721,27 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
 }
 /**************************************************************/
 
-float position_target, iq_target = 0.4f, id_target = 0.0f, speed_target = 30.0f;
+float position_target, iq_target, id_target = 0.0f, speed_target = 20.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
     static uint8_t position_fqe_count = 0;
-    static uint8_t current_fqe_count = 0;
     if (FocReady == 0U) {
         return;
     }
+    float pll_theta = FOC_AnglePLL_Predict(&angle_pll, FOC_CURRENT_DT_S);
     speed_fqe_count++;
     position_fqe_count++;
-    current_fqe_count++;
     if (foc_button == 1) {
         // if (position_fqe_count >= 25) {
         //     position_fqe_count = 0;
         //     speed_target = FOC_PositionStep(loop_angle, position_target);
         // }
-        // if (speed_fqe_count >= 5) {
-        //     speed_fqe_count = 0;
-        //     iq_target = FOC_SpeedSetp(loop_speed, speed_target);
-        // }
-        FOC_CurrentStep(current_angle, id_target, iq_target);
+        if (speed_fqe_count >= 10) {
+            speed_fqe_count = 0;
+            iq_target = FOC_SpeedSetp(loop_speed, speed_target);
+        }
+        FOC_CurrentStep(pll_theta, id_target, iq_target);
         
         
     }

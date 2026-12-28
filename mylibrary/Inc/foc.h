@@ -79,6 +79,24 @@ float FOC_WrapAngle(float angle);
 void Dump_EncErr(void);
 void Calib_Start(void);
 
+typedef struct
+{
+    float theta_e;      /* PLL 追踪的电角度 [0, 2pi) rad */
+    float omega_e;      /* PLL 估计的电角速度 rad/s */
+    float integral;     /* PLL 积分项（电角速度 rad/s） */
+    float err;          /* 最近一次鉴相误差 [-pi, pi) rad */
+    float kp;           /* PLL 比例增益 */
+    float ki;           /* PLL 积分增益 */
+    float omega_max;    /* 电角速度限幅 rad/s */
+    uint8_t initialized;/* 是否已完成初始对齐 */
+} Angle_PLL_t;
+
+extern Angle_PLL_t angle_pll;
+
+void FOC_AnglePLL_Init(Angle_PLL_t *pll);
+void FOC_AnglePLL_Correct(Angle_PLL_t *pll, float meas_angle, float dt_s);
+float FOC_AnglePLL_Predict(Angle_PLL_t *pll, float dt_s);
+
 void FOC_Init(float bus_voltage);
 void FOC_SetBusVoltage(float bus_voltage);
 void Loop_AngleRead(void);

@@ -2,6 +2,7 @@
 #include "foc.h"
 #include "usart.h"
 #include <math.h>
+#include <stdint.h>
 #include "current.h"
 
 #define FOC_BUS_VOLTAGE     12.6f
@@ -13,6 +14,8 @@
 static float s_sin[LUT_N], s_cos[LUT_N];    // 每个格子里累加 sin(err)、cos(err)
 static uint32_t cnt[LUT_N];                 // 每个格子累加了多少次
 float angle_test_err;
+uint8_t angle_err = 0,angle_err_done = 0;
+float loganglebuf[4096];
 
 /**
 *   @brief 将这个函数代替FOC_Run放在中断中调用，检查角度偏差
@@ -32,11 +35,23 @@ void Open_Loop_Test(void){
 
         float k = (count < 25000U) ? (float)count / 25000.0f : 1.0f;     // 1 s 内线性升速
         if (count < 100000U) count++;
-        theta_ramp = FOC_WrapAngle(theta_ramp + 0.0056f * k);
+        theta_ramp = FOC_WrapAngle(theta_ramp + 0.02f * k);
 
-        FOC_RePark(0.0f, 1.0f, theta_ramp, &u_alpha, &u_beta); 
+        FOC_RePark(0.0f, 2.0f, theta_ramp, &u_alpha, &u_beta); 
 
         angle_test_err = FOC_WrapAngle(current_angle - theta_ramp);
+/**********************************************************************************************/
+        if ((angle_err == 1) && (angle_err_done==0)) {
+            static uint16_t log_index = 0;
+            loganglebuf[log_index] = angle_test_err;
+            log_index++;
+            if (log_index >= 4096) {
+                log_index = 0;
+                angle_err = 0;
+                angle_err_done = 1;
+            }
+        }
+/***********************************************************************************************/
         if (settle < 75000U) {            // 前 2 s 让转子锁定，不统计
             settle++;
         } else {
