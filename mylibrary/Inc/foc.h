@@ -21,6 +21,7 @@ extern volatile float loop_speed_obs;
 extern uint16_t raw_angle;
 
 extern float speed_target;
+extern float position_target;
 extern volatile uint8_t buffer_full;
 extern volatile uint32_t foc_run_entry_count;
 extern volatile uint32_t foc_run_exec_count;

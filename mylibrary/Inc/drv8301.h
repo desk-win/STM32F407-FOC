@@ -13,6 +13,7 @@
 
 void DRV_8301_Init(void);
 void DRV_Set_PWM(uint16_t ccr_a, uint16_t ccr_b, uint16_t ccr_c);
+uint16_t DRV_8301_Read(uint8_t addr);
 
 
 #endif

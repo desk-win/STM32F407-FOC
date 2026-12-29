@@ -40,16 +40,25 @@ float PID_Update(PID_Control_t *pid, float now_data, float target){
 
     if (original_output >= pid->output_max) {
         out_put = pid->output_max;
-    }else if (original_output <= pid->output_min) {
+        if (pid->pid_ki == 0.0f) {
+            pid->integral = 0.0f;
+        } else if (pid->error < 0.0f) {
+            pid->integral += pid->error * dt;
+        }
+    } else if (original_output <= pid->output_min) {
         out_put = pid->output_min;
-    }else {
+        if (pid->pid_ki == 0.0f) {
+            pid->integral = 0.0f;
+        } else if (pid->error > 0.0f) {
+            pid->integral += pid->error * dt;
+        }
+    } else {
         out_put = original_output;
-    }
-    if (pid->pid_ki == 0) {
-        pid->integral = 0;
-    }else {
-        // 抗积分饱和
-        pid->integral += (pid->error + (0.1f*(out_put - original_output)/pid->pid_ki))*dt;
+        if (pid->pid_ki == 0.0f) {
+            pid->integral = 0.0f;
+        } else {
+            pid->integral += pid->error * dt;
+        }
     }
     pid->last_error = pid->error;
     pid->last_tick = pid->now_tick;

@@ -35,10 +35,13 @@ err_r = Δ + δ
 
 ### 有感三环参数整定
 
+由于编码器采用iic通信的AS5600，读取速率较慢，在200us的定时器中更新，会导致有时电机已经改变位置但是电流环还在用旧的角度计算，所以加上角度观测器，每次电流环使用估计角度计算，200us矫正一次
+
+<img src="./docs/images/角度PLL前.png" width="30%"> <img src="./docs/images/角度PLL后.png" width="30%"> 
+
 电流环：
 
-取电流环带宽为200Hz，${K_p=\omega_{bw}\,L}\approx 10$ ${K_i=K_p\frac{R}{L}=\omega_{bw}\,R}\approx 4398$
-Kp取10的时候出现超调，取8.8
+取电流环带宽为200Hz，${K_p=\omega_{bw}\,L}\approx 1.01$ ${K_i=K_p\frac{R}{L}=\omega_{bw}\,R}\approx 4398$
 
 效果：
 
@@ -46,9 +49,21 @@ Kp取10的时候出现超调，取8.8
 
 速度环：
 
-取速度环的带宽为50Hz，$K_p=\frac{2\,\omega_n J}{K_t}$ $K_i=\frac{\omega_n^2 J}{K_t}$
+取速度环的带宽为40Hz，$K_p=\frac{2\,\omega_n J}{K_t}$   $K_i=\frac{\omega_n^2 J}{K_t}$
 
+为了平滑掉由于编码器差分得到的速度噪声，采用窗口宽度为20的滑动平均，但是这样会引入相位导致速度环带宽上限下降，所以采用三阶线性扩张状态观测器，既能平滑速度，又不会带来相位滞后。
 
+效果：
+
+<img src="./docs/images/速度环效果.png" width="30%"> 
+
+位置环：
+
+取位置环带宽为5Hz，Kp取31.0
+
+效果：
+
+<img src="./docs/images/位置环效果.gif" width="30%">
 
 ### 无感滑模控制参数整定
 

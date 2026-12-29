@@ -470,7 +470,7 @@ void FOC_IqPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 9.0f;
+    pid->pid_kp = 1.1f;
     pid->pid_ki = 4000.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
@@ -482,7 +482,7 @@ void FOC_IdPID(PID_Control_t *pid)
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 9.0f;
+    pid->pid_kp = 1.1f;
     pid->pid_ki = 4400.0f;
     pid->pid_kd = 0.0f;
     pid->output_max = 7.0f;
@@ -494,23 +494,23 @@ void FOC_PositionPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = 4.9f;
-    pid->pid_ki = 1.1f;
+    pid->pid_kp = 31.0f;
+    pid->pid_ki = 0.0f;
     pid->pid_kd = 0.0f;
-    pid->output_max = 60.0f;
-    pid->output_min = -60.0f;
+    pid->output_max = 40.0f;
+    pid->output_min = -40.0f;
 }
-float speed_kp = 0.0175f,speed_ki = 0.4f;
+float speed_kp = 0.0214f,speed_ki = 1.05f;
 // 速度PID
 void FOC_SpeedPID(PID_Control_t *pid){
     pid->error = 0.0f;
     pid->last_error = 0.0f;
     pid->integral = 0.0f;
-    pid->pid_kp = speed_kp;
-    pid->pid_ki = speed_ki;
+    pid->pid_kp = 0.0214f;
+    pid->pid_ki = 1.05f;
     pid->pid_kd = 0.0f;
-    pid->output_max = 10.0f;
-    pid->output_min = -10.0f;
+    pid->output_max = 2.0f;
+    pid->output_min = -2.0f;
 }
 
 
@@ -535,24 +535,24 @@ float FOC_PositionStep(float measure_angle, float target_angle){
 
 // 速度环
 float FOC_SpeedSetp(float measure_speed, float target_speed){
-    if ((printf_idq == 1) && (printf_idq_done==0)) {
-        static uint16_t log_index = 0;
-        logiqbuf[log_index][0] = measure_speed;
-        logiqbuf[log_index][1] = loop_speed;
-        logiqbuf[log_index][2] = speed_obs.omega_hat;
-        logiqbuf[log_index][3] = speed_obs_last_iq_avg;
-        logiqbuf[log_index][4] = speed_obs.d_hat;
-        log_index++;
-        if (log_index >= 1000) {
-            target_speed = 80.0f;
-        }
-        if (log_index >= 2048) {
-            log_index = 0;
-            printf_idq = 0;
-            printf_idq_done = 1;
+    // if ((printf_idq == 1) && (printf_idq_done==0)) {
+    //     static uint16_t log_index = 0;
+    //     if (log_index >= 1000) {
+    //         target_speed = 80.0f;
+    //     }
+    //     logiqbuf[log_index][0] = target_speed;
+    //     logiqbuf[log_index][1] = loop_speed;
+    //     logiqbuf[log_index][2] = speed_obs.omega_hat;
+    //     // logiqbuf[log_index][3] = speed_obs_last_iq_avg;
+    //     // logiqbuf[log_index][4] = speed_obs.d_hat;
+    //     log_index++;
+    //     if (log_index >= 2048) {
+    //         log_index = 0;
+    //         printf_idq = 0;
+    //         printf_idq_done = 1;
             
-        }
-    }
+    //     }
+    // }
     float speed = PID_Update(&FocPidSpeed, measure_speed, target_speed);
     return speed;
 }
@@ -594,24 +594,39 @@ static HAL_StatusTypeDef FOC_CurrentStep(float theta, float id_target, float iq_
     speed_obs_iq_sum += i_q;
     speed_obs_iq_count++;
     /* 4. d/q 轴电流 PI 调节，输出 d/q 轴电压 */
+    // if ((printf_idq == 1) && (printf_idq_done==0)) {
+    //     static uint16_t log_index = 0;
+    //     logiqbuf[log_index][0] = i_d;
+    //     logiqbuf[log_index][1] = i_q;
+    //     logiqbuf[log_index][2] = current.current_a;
+    //     logiqbuf[log_index][3] = current.current_b;
+    //     logiqbuf[log_index][4] = current.current_c;
+    //     log_index++;
+    //     if (log_index >= 1000) {
+    //         iq_target = 0.6f;
+    //     }
+    //     if (log_index >= 2048) {
+    //         log_index = 0;
+    //         printf_idq = 0;
+    //         printf_idq_done = 1;
+            
+    //     }
+    // }
     ud_pi = PID_Update(&FocPidD, i_d, id_target);
     uq_pi = PID_Update(&FocPidQ, i_q, iq_target);
+    
     /*************************dq轴解耦和反电动势前馈************************/
-    // float omega_e = loop_speed * AS5600_POLE_PAIRS;
-    // ud_f = (float)(-omega_e*BLDC_LQ*i_q);
-    // uq_f = (float)(omega_e*BLDC_LD*i_d + omega_e*BLDC_PSI_F);
-    // float u_d = ud_pi + ud_f;
-    // float u_q = uq_pi + uq_f;
-    // if (u_d > 7.0f) u_d = 7.0f;
-    // if (u_d < -7.0f) u_d = -7.0f;
-    // if (u_q > 7.0f) u_q = 7.0f;
-    // if (u_q < -7.0f) u_q = -7.0f;
-    // test_ud = u_d;
-    // test_uq = u_q;
+    float omega_e = loop_speed_obs * BLDC_POLE_PAIRS;
+    ud_f = -omega_e * BLDC_LQ * i_q;
+    uq_f = omega_e * BLDC_LD * i_d + omega_e * BLDC_PSI_F;
+    float u_d = ud_pi + ud_f;
+    float u_q = uq_pi + uq_f;
+    voltage_limit(bus_voltage, u_d, u_q, &u_d, &u_q);
     /*********************************************************************/
     /* 5. 反帕克变换得到 alpha/beta 电压 */
-    
-    FOC_RePark(ud_pi, uq_pi, theta, &u_alpha, &u_beta);
+    test_ud = i_d;
+    test_uq = i_q;
+    FOC_RePark(u_d, u_q, theta, &u_alpha, &u_beta);
     /* 6. SVPWM 计算三相占空比 */
     FOC_SVPWM(u_alpha, u_beta, bus_voltage, &duty_a, &duty_b, &duty_c);
     /* 7. 将占空比写入 TIM1 三路比较寄存器 */
@@ -651,11 +666,7 @@ void FOC_Init(float bus_voltage)
     FOC_IqPID(&FocPidQ);
     FOC_PositionPID(&FocPidPosition);
     FOC_SpeedPID(&FocPidSpeed);
-    /* 1. 先关闭栅极驱动，避免上电瞬间输出不确定 */
-    HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_RESET);
-    HAL_Delay(10);
-
-    /* 2. 三相占空比设为 50%，使线电压初始为零 */
+    /* 三相占空比设为 50%，使线电压初始为零 */
     FOC_ApplyDuty(0.5f, 0.5f, 0.5f);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
@@ -663,12 +674,8 @@ void FOC_Init(float bus_voltage)
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
     HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
-    /* 3. PWM 稳定后使能 DRV8301 功率级 */
-    HAL_Delay(20);
-    HAL_GPIO_WritePin(MOTOR_GATE_GPIO_Port, MOTOR_GATE_Pin, GPIO_PIN_SET);
-    HAL_Delay(50);
 
-    /* 4. 固定电角度注入 d 轴电流，把转子拉到已知位置 */
+    /* 固定电角度注入 d 轴电流，把转子拉到已知位置 */
     for (uint8_t i = 0; i<100; i++) {
         float u_alpha, u_beta;
         float duty_a, duty_b, duty_c;
@@ -678,7 +685,7 @@ void FOC_Init(float bus_voltage)
         HAL_Delay(20);
     }
     
-    /* 5. 读取对齐后的电角度，计算后续运行使用的角度偏置 */
+    /* 读取对齐后的电角度，计算后续运行使用的角度偏置 */
     AS5600_ReadMechanicalElectricalAngles(NULL, NULL, &FocElectricalOffset);
     FocElectricalOffset = FOC_WrapAngle(FocElectricalOffset);
     // 对齐老是不一样，直接给0.85,多次测量合适的结果
@@ -811,7 +818,7 @@ HAL_StatusTypeDef FOC_CurrentVoltage_Step(float theta, float id_target, float iq
 }
 /**************************************************************/
 
-float position_target, iq_target, id_target = 0.0f, speed_target = 20.0f;
+float position_target = 0.0f, iq_target, id_target = 0.0f, speed_target = 20.0f;
 void FOC_Run(void)
 {
     static uint8_t speed_fqe_count = 0;
@@ -823,10 +830,10 @@ void FOC_Run(void)
     speed_fqe_count++;
     position_fqe_count++;
     if (foc_button == 1) {
-        // if (position_fqe_count >= 25) {
-        //     position_fqe_count = 0;
-        //     speed_target = FOC_PositionStep(loop_angle, position_target);
-        // }
+        if (position_fqe_count >= 25) {
+            position_fqe_count = 0;
+            speed_target = FOC_PositionStep(loop_angle, position_target);
+        }
         if (speed_fqe_count >= FOC_SPEED_DIV) {
             speed_fqe_count = 0;
             if (speed_obs_iq_count > 0U) {
@@ -840,8 +847,6 @@ void FOC_Run(void)
             iq_target = FOC_SpeedSetp(speed_feedback, speed_target);
         }
         FOC_CurrentStep(pll_theta, id_target, iq_target);
-        
-        
     }
 }
 

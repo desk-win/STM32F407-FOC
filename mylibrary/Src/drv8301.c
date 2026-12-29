@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include "current.h"
 
-#define CONTROL_REGISTER2_DATA   0x0191
+#define CONTROL_REGISTER2_DATA   0x0391
 #define CONTROL_REGISTER3_DATA   0x0000
 
 
